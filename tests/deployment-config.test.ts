@@ -141,11 +141,78 @@ describe("standalone Docker deployment", () => {
     expect(validator).not.toMatch(/sb_secret_|eyJ[A-Za-z0-9_-]*\./);
   });
 
-  test("contains only public environment placeholders", async () => {
+  test("documents only the runtime publishable-key placeholder", async () => {
     const example = await text(".env.example");
-    expect(example).toContain("VITE_SUPABASE_URL=https://ldhknedocspavyunogwt.supabase.co");
-    expect(example).toContain("VITE_SUPABASE_PUBLISHABLE_KEY=replace-with-publishable-key");
-    expect(example).not.toMatch(/service_role|database_password|ingest_token/i);
+    const activeLines = example
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line !== "" && !line.startsWith("#"));
+
+    expect(activeLines).toEqual([
+      "VITE_SUPABASE_PUBLISHABLE_KEY=replace-with-publishable-key",
+    ]);
+    expect(example).not.toMatch(/VITE_SUPABASE_URL/i);
+    expect(example).not.toMatch(
+      /service[_-]?role|(?:database|db)[_-]?password|ingest[_-]?token|jwt[_-]?secret|secret[_-]?(?:key|value)/i,
+    );
+    expect(example).not.toMatch(/eyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/);
+  });
+
+  test("explains the same-origin runtime security contract", async () => {
+    const readme = await text("README.md");
+    const prose = readme.replace(/\s+/g, " ");
+
+    expect(prose).toMatch(/browser calls the same-origin `\/api\/daily` endpoint/i);
+    expect(prose).toMatch(/browser receives no Supabase key/i);
+    expect(prose).toMatch(
+      /Nginx calls only the fixed `get_public_daily_usage` public RPC/i,
+    );
+    expect(prose).toMatch(/private tables remain protected by Row Level Security \(RLS\)/i);
+    expect(prose).toMatch(/publishable key is runtime-only/i);
+    expect(prose).toMatch(/absent from (?:the )?HTML and build history/i);
+
+    expect(readme).not.toMatch(/VITE_SUPABASE_URL/i);
+    expect(prose).not.toMatch(/frontend calls .*Supabase .*directly/i);
+    expect(prose).not.toMatch(/browser calls .*Supabase .*directly/i);
+  });
+
+  test("documents Docker setup, API acceptance, and safe EC2 operations", async () => {
+    const readme = await text("README.md");
+    const prose = readme.replace(/\s+/g, " ");
+    const dockerSection = readme.match(/## Docker runtime configuration\s+([\s\S]*?)(?=\n## )/)?.[1];
+    const acceptanceSection = readme.match(/## API acceptance\s+([\s\S]*?)(?=\n## )/)?.[1];
+    const requestBody =
+      '{"p_from":"2026-01-01","p_to":"2026-01-31","p_search":"","p_page":1,"p_page_size":5}';
+
+    expect(dockerSection).toBeDefined();
+    expect(dockerSection).toMatch(/ignored `\.env` file/i);
+    expect(dockerSection).toContain(
+      "VITE_SUPABASE_PUBLISHABLE_KEY=replace-with-publishable-key",
+    );
+    expect(dockerSection).not.toMatch(/VITE_SUPABASE_URL/i);
+    expect(dockerSection).not.toMatch(/build[- ]?args?/i);
+    expect(dockerSection).toContain("docker compose build --pull");
+    expect(dockerSection).toContain("docker compose up -d");
+    expect(dockerSection).toMatch(/curl[^\n]*http:\/\/127\.0\.0\.1\/healthz/);
+
+    expect(acceptanceSection).toBeDefined();
+    expect(acceptanceSection).toContain("--request POST");
+    expect(acceptanceSection).toContain("Content-Type: application/json");
+    expect(acceptanceSection).toContain(requestBody);
+    expect(acceptanceSection).toContain("http://127.0.0.1/api/daily");
+    expect(acceptanceSection).toContain("http://3.108.152.203:80/api/daily");
+    expect(acceptanceSection).not.toMatch(
+      /apikey|authorization|VITE_SUPABASE|SUPABASE_PUBLISHABLE_KEY/i,
+    );
+    expect(readme).not.toMatch(/(?:echo|printf)[^\r\n]*(?:VITE_SUPABASE|SUPABASE_PUBLISHABLE_KEY)/i);
+
+    expect(readme).toContain("/home/ubuntu/cli-proxy-log-stats-dashboard");
+    expect(readme).toContain("http://3.108.152.203:80/");
+    expect(prose).toMatch(/update an existing deployment/i);
+    expect(prose).toMatch(/roll back to a known-good commit/i);
+    expect(prose).toMatch(
+      /do not modify, stop, or recreate .*`\/home\/ubuntu\/CLIProxyAPI`.*containers/i,
+    );
   });
 
   test("removes the parent-repository Edge build", async () => {
