@@ -15,6 +15,9 @@ describe("standalone Docker deployment", () => {
     expect(dockerfile).toMatch(/FROM node:22-alpine AS build/);
     expect(dockerfile).toMatch(/ARG VITE_SUPABASE_URL/);
     expect(dockerfile).toMatch(/ARG VITE_SUPABASE_PUBLISHABLE_KEY/);
+    expect(dockerfile).toContain(
+      'RUN test "$VITE_SUPABASE_URL" = "https://ldhknedocspavyunogwt.supabase.co"',
+    );
     expect(dockerfile).toMatch(/FROM nginx:1\.29-alpine/);
     expect(compose).toMatch(/"80:80"/);
     expect(compose).toMatch(/restart: unless-stopped/);
