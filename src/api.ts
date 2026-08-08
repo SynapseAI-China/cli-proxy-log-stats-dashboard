@@ -1,4 +1,3 @@
-import { getSupabaseConfig } from "./config";
 import type { DailyUsageCell, DailyUsageResponse, DashboardQuery } from "./types";
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -106,12 +105,10 @@ export function validateDailyResponse(value: unknown, query: DashboardQuery): Da
 }
 
 export async function fetchDailyUsage(query: DashboardQuery, signal?: AbortSignal): Promise<DailyUsageResponse> {
-  const { supabaseUrl, publishableKey } = getSupabaseConfig();
-  const response = await fetch(`${supabaseUrl}/rest/v1/rpc/get_public_daily_usage`, {
+  const response = await fetch("/api/daily", {
     method: "POST",
     headers: {
       accept: "application/json",
-      apikey: publishableKey,
       "content-type": "application/json",
     },
     body: JSON.stringify({

@@ -61,7 +61,7 @@ async function mockDaily(
     await fulfillRpc(route, response(parameters));
   },
 ) {
-  await page.route("**/rest/v1/rpc/get_public_daily_usage", async (route) => {
+  await page.route("**/api/daily", async (route) => {
     if (route.request().method() === "OPTIONS") {
       await route.fulfill({ status: 204, headers: RPC_CORS_HEADERS, body: "" });
       return;
@@ -92,7 +92,7 @@ test("shows the initial seven-day semantic matrix with exact bytes", async ({ pa
   await expect(page.getByRole("button", { name: /运营一组.*9,007,199,254,740,993 B/ })).toBeVisible();
   expect(requested).toBeDefined();
   expect(requestMethod).toBe("POST");
-  expect(apiKey).toBe("sb_publishable_e2e");
+  expect(apiKey).toBeUndefined();
   expect(requested?.p_page_size).toBe(5);
   const from = Date.parse(`${requested?.p_from}T00:00:00Z`);
   const to = Date.parse(`${requested?.p_to}T00:00:00Z`);

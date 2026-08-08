@@ -11,10 +11,6 @@ export default defineConfig({
     command: "npm run dev -- --host 127.0.0.1 --port 4173",
     url: "http://127.0.0.1:4173",
     reuseExistingServer: false,
-    env: {
-      VITE_SUPABASE_URL: "https://project.supabase.co",
-      VITE_SUPABASE_PUBLISHABLE_KEY: "sb_publishable_e2e",
-    },
   },
   projects: [
     { name: "chromium", use: { ...devices["Desktop Chrome"] } },

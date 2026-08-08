@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { fetchDailyUsage, validateDailyResponse } from "../src/api";
 import type { DailyUsageResponse, DashboardQuery } from "../src/types";
 
@@ -52,18 +52,12 @@ function validResponse(): DailyUsageResponse {
   };
 }
 
-beforeEach(() => {
-  vi.stubEnv("VITE_SUPABASE_URL", "https://project.supabase.co");
-  vi.stubEnv("VITE_SUPABASE_PUBLISHABLE_KEY", "sb_publishable_test");
-});
-
 afterEach(() => {
-  vi.unstubAllEnvs();
   vi.unstubAllGlobals();
 });
 
 describe("daily API requests", () => {
-  test("posts the dashboard query to the public Supabase RPC", async () => {
+  test("posts the dashboard query to the same-origin API without browser credentials", async () => {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify(validResponse()), {
       status: 200,
       headers: { "content-type": "application/json" },
@@ -74,25 +68,27 @@ describe("daily API requests", () => {
     await fetchDailyUsage(query, controller.signal);
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock).toHaveBeenCalledWith(
-      "https://project.supabase.co/rest/v1/rpc/get_public_daily_usage",
-      {
-        method: "POST",
-        headers: {
-          accept: "application/json",
-          apikey: "sb_publishable_test",
-          "content-type": "application/json",
-        },
-        body: JSON.stringify({
-          p_from: "2026-08-02",
-          p_to: "2026-08-08",
-          p_search: "",
-          p_page: 1,
-          p_page_size: 5,
-        }),
-        signal: controller.signal,
+    expect(fetchMock).toHaveBeenCalledWith("/api/daily", {
+      method: "POST",
+      headers: {
+        accept: "application/json",
+        "content-type": "application/json",
       },
-    );
+      body: JSON.stringify({
+        p_from: "2026-08-02",
+        p_to: "2026-08-08",
+        p_search: "",
+        p_page: 1,
+        p_page_size: 5,
+      }),
+      signal: controller.signal,
+    });
+
+    const [, request] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    const serializedHeaders = JSON.stringify(request.headers).toLowerCase();
+    for (const forbidden of ["apikey", "authorization", "sb_publishable_", "sb_secret_"]) {
+      expect(serializedHeaders).not.toContain(forbidden);
+    }
   });
 
   test("rejects a non-success RPC response without exposing its body", async () => {
