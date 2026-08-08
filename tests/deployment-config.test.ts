@@ -11,6 +11,9 @@ describe("standalone Docker deployment", () => {
     const dockerfile = await text("Dockerfile");
     const compose = await text("docker-compose.yml");
     const nginx = await text("deploy/nginx.conf");
+    const keyValidation =
+      "RUN node -e 'const key = process.env.VITE_SUPABASE_PUBLISHABLE_KEY ?? \"\"; if (!/^sb_publishable_[A-Za-z0-9_-]+$/.test(key)) { console.error(\"invalid public build configuration\"); process.exit(1); }'";
+    const keyValidationIndex = dockerfile.indexOf(keyValidation);
 
     expect(dockerfile).toMatch(/FROM node:22-alpine AS build/);
     expect(dockerfile).toMatch(/ARG VITE_SUPABASE_URL/);
@@ -18,7 +21,13 @@ describe("standalone Docker deployment", () => {
     expect(dockerfile).toContain(
       'RUN test "$VITE_SUPABASE_URL" = "https://ldhknedocspavyunogwt.supabase.co"',
     );
+    expect.soft(keyValidationIndex).toBeGreaterThan(-1);
+    expect.soft(keyValidationIndex).toBeLessThan(dockerfile.indexOf("RUN npm run build"));
+    expect.soft(dockerfile).not.toMatch(/RUN[^\r\n]*\$VITE_SUPABASE_PUBLISHABLE_KEY/);
     expect(dockerfile).toMatch(/FROM nginx:1\.29-alpine/);
+    expect.soft(dockerfile).toMatch(
+      /FROM nginx:1\.29-alpine[\s\S]*RUN rm -rf \/usr\/share\/nginx\/html\/\*[\s\S]*COPY --from=build \/app\/dist \/usr\/share\/nginx\/html/,
+    );
     expect(compose).toMatch(/"80:80"/);
     expect(compose).toMatch(/restart: unless-stopped/);
     expect(compose).toMatch(/\/healthz/);
