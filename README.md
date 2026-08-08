@@ -106,29 +106,32 @@ Update an existing deployment with:
 
 ```bash
 cd /home/ubuntu/cli-proxy-log-stats-dashboard
+dashboard_image_id="$(docker inspect --format '{{.Image}}' cli-proxy-log-stats-dashboard)"
+docker image tag "$dashboard_image_id" cli-proxy-log-stats-dashboard:rollback
 git pull --ff-only
 docker compose build --pull
-docker compose up -d dashboard
+docker compose up -d --wait dashboard
 docker compose ps dashboard
 curl --fail --silent --show-error http://127.0.0.1/healthz
 ```
 
-Roll back to a known-good commit with:
+The first two commands preserve the currently running container's immutable
+image ID as `cli-proxy-log-stats-dashboard:rollback` before source or image
+changes begin.
+
+Roll back using the saved image with:
 
 ```bash
 cd /home/ubuntu/cli-proxy-log-stats-dashboard
-git switch --detach <known-good-commit>
-docker compose build --pull
-docker compose up -d dashboard
+docker image tag cli-proxy-log-stats-dashboard:rollback cli-proxy-log-stats-dashboard:local
+docker compose up -d --no-build --force-recreate --wait dashboard
+docker compose ps dashboard
 curl --fail --silent --show-error http://127.0.0.1/healthz
 ```
 
-Before the next normal update, restore the branch with:
-
-```bash
-git switch main
-git pull --ff-only
-```
+This rollback reuses the saved local artifact and does not rebuild or pull any
+image. It also leaves the repository checkout unchanged for investigation or a
+later corrected deployment.
 
 ## Network limitation
 

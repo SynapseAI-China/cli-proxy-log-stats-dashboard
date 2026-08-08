@@ -176,13 +176,21 @@ describe("standalone Docker deployment", () => {
     expect(prose).not.toMatch(/browser calls .*Supabase .*directly/i);
   });
 
-  test("documents Docker setup, API acceptance, and safe EC2 operations", async () => {
+  test("documents Docker setup and exact API acceptance commands", async () => {
     const readme = await text("README.md");
-    const prose = readme.replace(/\s+/g, " ");
     const dockerSection = readme.match(/## Docker runtime configuration\s+([\s\S]*?)(?=\n## )/)?.[1];
     const acceptanceSection = readme.match(/## API acceptance\s+([\s\S]*?)(?=\n## )/)?.[1];
-    const requestBody =
-      '{"p_from":"2026-01-01","p_to":"2026-01-31","p_search":"","p_page":1,"p_page_size":5}';
+    const expectedBody = {
+      p_from: "2026-01-01",
+      p_to: "2026-01-31",
+      p_search: "",
+      p_page: 1,
+      p_page_size: 5,
+    };
+    const expectedURLs = [
+      "http://127.0.0.1/api/daily",
+      "http://3.108.152.203:80/api/daily",
+    ];
 
     expect(dockerSection).toBeDefined();
     expect(dockerSection).toMatch(/ignored `\.env` file/i);
@@ -196,20 +204,81 @@ describe("standalone Docker deployment", () => {
     expect(dockerSection).toMatch(/curl[^\n]*http:\/\/127\.0\.0\.1\/healthz/);
 
     expect(acceptanceSection).toBeDefined();
-    expect(acceptanceSection).toContain("--request POST");
-    expect(acceptanceSection).toContain("Content-Type: application/json");
-    expect(acceptanceSection).toContain(requestBody);
-    expect(acceptanceSection).toContain("http://127.0.0.1/api/daily");
-    expect(acceptanceSection).toContain("http://3.108.152.203:80/api/daily");
-    expect(acceptanceSection).not.toMatch(
-      /apikey|authorization|VITE_SUPABASE|SUPABASE_PUBLISHABLE_KEY/i,
-    );
-    expect(readme).not.toMatch(/(?:echo|printf)[^\r\n]*(?:VITE_SUPABASE|SUPABASE_PUBLISHABLE_KEY)/i);
+    const curlBlocks = [
+      ...(acceptanceSection ?? "").matchAll(/```bash\r?\n([\s\S]*?)```/g),
+    ].map((match) => match[1]);
+
+    expect(curlBlocks).toHaveLength(expectedURLs.length);
+    curlBlocks.forEach((commands, index) => {
+      const requestBody = commands.match(/--data '([^'\r\n]+)'/)?.[1];
+
+      expect(commands).toContain("--request POST");
+      expect(commands).toContain("--header 'Content-Type: application/json'");
+      expect(commands).toContain(expectedURLs[index]);
+      expect(requestBody).toBeDefined();
+      expect(JSON.parse(requestBody ?? "{}")).toEqual(expectedBody);
+      expect(commands).not.toMatch(/--header\s+['"]?(?:apikey|authorization)\b/i);
+      expect(commands).not.toMatch(/VITE_SUPABASE|SUPABASE_PUBLISHABLE_KEY/i);
+      expect(commands).not.toMatch(/\$(?:\{[^}]+\}|[A-Za-z_][A-Za-z0-9_]*)/);
+    });
+  });
+
+  test("documents artifact-backed scoped EC2 update and rollback", async () => {
+    const readme = await text("README.md");
+    const prose = readme.replace(/\s+/g, " ");
+    const updateCommands = readme.match(
+      /Update an existing deployment with:\s*```bash\r?\n([\s\S]*?)```/,
+    )?.[1];
+    const rollbackCommands = readme.match(
+      /Roll back using the saved image with:\s*```bash\r?\n([\s\S]*?)```/,
+    )?.[1];
+    const inspectCommand =
+      "dashboard_image_id=\"$(docker inspect --format '{{.Image}}' cli-proxy-log-stats-dashboard)\"";
+    const backupCommand =
+      'docker image tag "$dashboard_image_id" cli-proxy-log-stats-dashboard:rollback';
+    const restoreTagCommand =
+      "docker image tag cli-proxy-log-stats-dashboard:rollback cli-proxy-log-stats-dashboard:local";
+    const rollbackUpCommand =
+      "docker compose up -d --no-build --force-recreate --wait dashboard";
+
+    expect(updateCommands).toBeDefined();
+    expect(rollbackCommands).toBeDefined();
+
+    const updateLines = (updateCommands ?? "")
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+    const rollbackLines = (rollbackCommands ?? "")
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+    const inspectIndex = updateLines.indexOf(inspectCommand);
+    const backupIndex = updateLines.indexOf(backupCommand);
+    const pullIndex = updateLines.indexOf("git pull --ff-only");
+
+    expect(inspectIndex).toBeGreaterThanOrEqual(0);
+    expect(backupIndex).toBe(inspectIndex + 1);
+    expect(pullIndex).toBeGreaterThan(backupIndex);
+    expect(updateLines).toContain("docker compose build --pull");
+    expect(updateLines.filter((line) => line.startsWith("docker compose up "))).toEqual([
+      "docker compose up -d --wait dashboard",
+    ]);
+
+    expect(rollbackLines).toContain(restoreTagCommand);
+    expect(rollbackLines.filter((line) => line.startsWith("docker compose up "))).toEqual([
+      rollbackUpCommand,
+    ]);
+    expect(rollbackCommands).not.toMatch(/\bdocker\s+(?:compose\s+)?(?:build|pull)\b|--pull/i);
+    expect(rollbackCommands).not.toMatch(/\bgit\s+(?:reset|clean|switch|checkout)\b/i);
+
+    const deploymentCommands = `${updateCommands ?? ""}\n${rollbackCommands ?? ""}`;
+    expect(deploymentCommands).not.toMatch(/docker compose down/i);
+    expect(deploymentCommands).not.toMatch(/cd\s+\/home\/ubuntu\/CLIProxyAPI(?:\/|\s|$)/i);
 
     expect(readme).toContain("/home/ubuntu/cli-proxy-log-stats-dashboard");
     expect(readme).toContain("http://3.108.152.203:80/");
     expect(prose).toMatch(/update an existing deployment/i);
-    expect(prose).toMatch(/roll back to a known-good commit/i);
+    expect(prose).toMatch(/roll back using the saved image/i);
     expect(prose).toMatch(
       /do not modify, stop, or recreate .*`\/home\/ubuntu\/CLIProxyAPI`.*containers/i,
     );
