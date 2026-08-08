@@ -60,9 +60,10 @@ Supabase credentials.
 Build, start, and check the container:
 
 ```bash
+set -euo pipefail
 docker compose config --quiet
 docker compose build --pull
-docker compose up -d
+docker compose up -d --wait dashboard
 docker compose ps dashboard
 curl --fail --silent --show-error http://127.0.0.1/healthz
 ```
@@ -105,6 +106,7 @@ dashboard.
 Update an existing deployment with:
 
 ```bash
+set -euo pipefail
 cd /home/ubuntu/cli-proxy-log-stats-dashboard
 dashboard_image_id="$(docker inspect --format '{{.Image}}' cli-proxy-log-stats-dashboard)"
 docker image tag "$dashboard_image_id" cli-proxy-log-stats-dashboard:rollback
@@ -122,6 +124,7 @@ changes begin.
 Roll back using the saved image with:
 
 ```bash
+set -euo pipefail
 cd /home/ubuntu/cli-proxy-log-stats-dashboard
 docker image tag cli-proxy-log-stats-dashboard:rollback cli-proxy-log-stats-dashboard:local
 docker compose up -d --no-build --force-recreate --wait dashboard

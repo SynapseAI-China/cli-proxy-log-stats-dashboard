@@ -6,6 +6,13 @@ async function text(path: string): Promise<string> {
   return readFile(resolve(process.cwd(), path), "utf8");
 }
 
+function commandLines(block: string | undefined): string[] {
+  return (block ?? "")
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+}
+
 describe("standalone Docker deployment", () => {
   test("proxies only the daily RPC through the Nginx origin", async () => {
     await expect(
@@ -180,6 +187,9 @@ describe("standalone Docker deployment", () => {
     const readme = await text("README.md");
     const dockerSection = readme.match(/## Docker runtime configuration\s+([\s\S]*?)(?=\n## )/)?.[1];
     const acceptanceSection = readme.match(/## API acceptance\s+([\s\S]*?)(?=\n## )/)?.[1];
+    const quickStartCommands = dockerSection?.match(
+      /Build, start, and check the container:\s*```bash\r?\n([\s\S]*?)```/,
+    )?.[1];
     const expectedBody = {
       p_from: "2026-01-01",
       p_to: "2026-01-31",
@@ -199,9 +209,15 @@ describe("standalone Docker deployment", () => {
     );
     expect(dockerSection).not.toMatch(/VITE_SUPABASE_URL/i);
     expect(dockerSection).not.toMatch(/build[- ]?args?/i);
-    expect(dockerSection).toContain("docker compose build --pull");
-    expect(dockerSection).toContain("docker compose up -d");
-    expect(dockerSection).toMatch(/curl[^\n]*http:\/\/127\.0\.0\.1\/healthz/);
+    expect(quickStartCommands).toBeDefined();
+    expect(commandLines(quickStartCommands)).toEqual([
+      "set -euo pipefail",
+      "docker compose config --quiet",
+      "docker compose build --pull",
+      "docker compose up -d --wait dashboard",
+      "docker compose ps dashboard",
+      "curl --fail --silent --show-error http://127.0.0.1/healthz",
+    ]);
 
     expect(acceptanceSection).toBeDefined();
     const curlBlocks = [
@@ -211,15 +227,23 @@ describe("standalone Docker deployment", () => {
     expect(curlBlocks).toHaveLength(expectedURLs.length);
     curlBlocks.forEach((commands, index) => {
       const requestBody = commands.match(/--data '([^'\r\n]+)'/)?.[1];
+      const headers = [
+        ...commands.matchAll(
+          /(?:^|\s)(?:-H\s*|--header(?:=|\s+))(?:"([^"]+)"|'([^']+)'|([^\s\\]+))/g,
+        ),
+      ].map((match) => match[1] ?? match[2] ?? match[3]);
 
       expect(commands).toContain("--request POST");
-      expect(commands).toContain("--header 'Content-Type: application/json'");
       expect(commands).toContain(expectedURLs[index]);
+      expect(headers).toEqual(["Content-Type: application/json"]);
       expect(requestBody).toBeDefined();
       expect(JSON.parse(requestBody ?? "{}")).toEqual(expectedBody);
-      expect(commands).not.toMatch(/--header\s+['"]?(?:apikey|authorization)\b/i);
+      expect(commands).not.toMatch(/\b(?:apikey|authorization)\s*:/i);
       expect(commands).not.toMatch(/VITE_SUPABASE|SUPABASE_PUBLISHABLE_KEY/i);
       expect(commands).not.toMatch(/\$(?:\{[^}]+\}|[A-Za-z_][A-Za-z0-9_]*)/);
+      expect(commands).not.toMatch(
+        /sb_publishable_|sb_secret_|service[-_ ]?role|(?:database|db)[-_ ]?password|ingest[-_ ]?token|[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/i,
+      );
     });
   });
 
@@ -232,48 +256,27 @@ describe("standalone Docker deployment", () => {
     const rollbackCommands = readme.match(
       /Roll back using the saved image with:\s*```bash\r?\n([\s\S]*?)```/,
     )?.[1];
-    const inspectCommand =
-      "dashboard_image_id=\"$(docker inspect --format '{{.Image}}' cli-proxy-log-stats-dashboard)\"";
-    const backupCommand =
-      'docker image tag "$dashboard_image_id" cli-proxy-log-stats-dashboard:rollback';
-    const restoreTagCommand =
-      "docker image tag cli-proxy-log-stats-dashboard:rollback cli-proxy-log-stats-dashboard:local";
-    const rollbackUpCommand =
-      "docker compose up -d --no-build --force-recreate --wait dashboard";
-
     expect(updateCommands).toBeDefined();
     expect(rollbackCommands).toBeDefined();
-
-    const updateLines = (updateCommands ?? "")
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter(Boolean);
-    const rollbackLines = (rollbackCommands ?? "")
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter(Boolean);
-    const inspectIndex = updateLines.indexOf(inspectCommand);
-    const backupIndex = updateLines.indexOf(backupCommand);
-    const pullIndex = updateLines.indexOf("git pull --ff-only");
-
-    expect(inspectIndex).toBeGreaterThanOrEqual(0);
-    expect(backupIndex).toBe(inspectIndex + 1);
-    expect(pullIndex).toBeGreaterThan(backupIndex);
-    expect(updateLines).toContain("docker compose build --pull");
-    expect(updateLines.filter((line) => line.startsWith("docker compose up "))).toEqual([
+    expect(commandLines(updateCommands)).toEqual([
+      "set -euo pipefail",
+      "cd /home/ubuntu/cli-proxy-log-stats-dashboard",
+      "dashboard_image_id=\"$(docker inspect --format '{{.Image}}' cli-proxy-log-stats-dashboard)\"",
+      'docker image tag "$dashboard_image_id" cli-proxy-log-stats-dashboard:rollback',
+      "git pull --ff-only",
+      "docker compose build --pull",
       "docker compose up -d --wait dashboard",
+      "docker compose ps dashboard",
+      "curl --fail --silent --show-error http://127.0.0.1/healthz",
     ]);
-
-    expect(rollbackLines).toContain(restoreTagCommand);
-    expect(rollbackLines.filter((line) => line.startsWith("docker compose up "))).toEqual([
-      rollbackUpCommand,
+    expect(commandLines(rollbackCommands)).toEqual([
+      "set -euo pipefail",
+      "cd /home/ubuntu/cli-proxy-log-stats-dashboard",
+      "docker image tag cli-proxy-log-stats-dashboard:rollback cli-proxy-log-stats-dashboard:local",
+      "docker compose up -d --no-build --force-recreate --wait dashboard",
+      "docker compose ps dashboard",
+      "curl --fail --silent --show-error http://127.0.0.1/healthz",
     ]);
-    expect(rollbackCommands).not.toMatch(/\bdocker\s+(?:compose\s+)?(?:build|pull)\b|--pull/i);
-    expect(rollbackCommands).not.toMatch(/\bgit\s+(?:reset|clean|switch|checkout)\b/i);
-
-    const deploymentCommands = `${updateCommands ?? ""}\n${rollbackCommands ?? ""}`;
-    expect(deploymentCommands).not.toMatch(/docker compose down/i);
-    expect(deploymentCommands).not.toMatch(/cd\s+\/home\/ubuntu\/CLIProxyAPI(?:\/|\s|$)/i);
 
     expect(readme).toContain("/home/ubuntu/cli-proxy-log-stats-dashboard");
     expect(readme).toContain("http://3.108.152.203:80/");
