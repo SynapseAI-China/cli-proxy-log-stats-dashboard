@@ -18,9 +18,6 @@ describe("standalone Docker deployment", () => {
     const rpcTarget = `https://${projectHost}/rest/v1/rpc/get_public_daily_usage`;
     const csp = template.match(/add_header Content-Security-Policy "([^"]+)"/)?.[1];
     const apiErrorLocation = template.match(/location @api_error\s*\{([\s\S]*?)\}/)?.[1];
-    const genericErrorCodes = template
-      .match(/error_page ([^;]+) =502 @api_error;/)?.[1]
-      .split(/\s+/);
 
     expect(template.match(/location = \/api\/daily\s*\{/g)).toHaveLength(1);
     expect(template).toContain("limit_except POST");
@@ -29,6 +26,11 @@ describe("standalone Docker deployment", () => {
     expect(template).toContain(`proxy_pass ${rpcTarget};`);
     expect(template).toContain("proxy_ssl_server_name on;");
     expect(template).toContain(`proxy_ssl_name ${projectHost};`);
+    expect(template).toContain("proxy_ssl_verify on;");
+    expect(template).toContain(
+      "proxy_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;",
+    );
+    expect(template).toContain("proxy_ssl_verify_depth 3;");
     expect(template).toContain(`proxy_set_header Host ${projectHost};`);
     expect(template).toContain(
       "proxy_set_header apikey ${SUPABASE_PUBLISHABLE_KEY};",
@@ -41,7 +43,6 @@ describe("standalone Docker deployment", () => {
     expect(template).not.toMatch(/proxy_set_header\s+(?:apikey|Authorization)\s+\$http_/i);
     expect(template).toContain("proxy_intercept_errors on;");
     expect(template).toMatch(/error_page [^;]+ =502 @api_error;/);
-    expect(genericErrorCodes).toContain("416");
     expect(apiErrorLocation).toContain("internal;");
     expect(apiErrorLocation).toContain("default_type application/json;");
     expect(template).toContain(`return 502 '{"error":"request failed"}';`);
@@ -57,6 +58,39 @@ describe("standalone Docker deployment", () => {
     expect(template).toContain("try_files $uri $uri/ /index.html;");
   });
 
+  test("masks all upstream control headers and error statuses", async () => {
+    const template = await text("deploy/default.conf.template");
+    // Nginx reserves 499 for a client-closed request, so no response body exists to mask.
+    const expectedErrorCodes = Array.from({ length: 300 }, (_, index) => index + 300).filter(
+      (status) => status !== 499,
+    );
+    const genericErrorCodes = [
+      ...template.matchAll(/error_page\s+([^;]+?)\s+=502\s+@api_error;/g),
+    ].flatMap((match) => match[1].trim().split(/\s+/).map(Number));
+    const strippedHeaders = [
+      "Range",
+      "If-Range",
+      "If-Match",
+      "If-None-Match",
+      "If-Modified-Since",
+      "If-Unmodified-Since",
+      "Expect",
+      "Prefer",
+      "Content-Range",
+      "Accept-Profile",
+      "Content-Profile",
+    ];
+
+    expect.soft(genericErrorCodes).toHaveLength(expectedErrorCodes.length);
+    expect.soft([...genericErrorCodes].sort((left, right) => left - right)).toEqual(
+      expectedErrorCodes,
+    );
+    expect.soft(genericErrorCodes).not.toContain(499);
+    for (const header of strippedHeaders) {
+      expect.soft(template).toContain(`proxy_set_header ${header} "";`);
+    }
+  });
+
   test("builds static assets without Supabase build credentials", async () => {
     const dockerfile = await text("Dockerfile");
     const compose = await text("docker-compose.yml");
@@ -70,6 +104,9 @@ describe("standalone Docker deployment", () => {
     );
     expect(runtimeStage).toContain(
       "COPY deploy/10-validate-env.sh /docker-entrypoint.d/10-validate-env.sh",
+    );
+    expect(runtimeStage).toContain(
+      "ENV NGINX_ENVSUBST_FILTER=^SUPABASE_PUBLISHABLE_KEY$",
     );
     expect(runtimeStage).toContain("RUN chmod +x /docker-entrypoint.d/10-validate-env.sh");
     expect(runtimeStage).toMatch(
