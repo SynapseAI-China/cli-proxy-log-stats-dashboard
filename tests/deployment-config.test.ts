@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { describe, expect, test } from "vitest";
 
 async function text(path: string): Promise<string> {
-  return readFile(resolve(process.cwd(), path), "utf8");
+  return (await readFile(resolve(process.cwd(), path), "utf8")).replace(/\r\n/g, "\n");
 }
 
 function commandLines(block: string | undefined): string[] {
