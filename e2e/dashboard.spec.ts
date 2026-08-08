@@ -16,12 +16,6 @@ interface RpcParameters {
   p_page_size: number;
 }
 
-const RPC_CORS_HEADERS = {
-  "access-control-allow-origin": "*",
-  "access-control-allow-headers": "apikey, content-type",
-  "access-control-allow-methods": "POST, OPTIONS",
-};
-
 function response(parameters: RpcParameters, overrides: Record<string, unknown> = {}) {
   const cell = {
     date: parameters.p_to,
@@ -50,7 +44,6 @@ async function fulfillRpc(route: Route, body: unknown, status = 200): Promise<vo
   await route.fulfill({
     status,
     contentType: "application/json",
-    headers: RPC_CORS_HEADERS,
     body: JSON.stringify(body),
   });
 }
@@ -62,12 +55,8 @@ async function mockDaily(
   },
 ) {
   await page.route("**/api/daily", async (route) => {
-    if (route.request().method() === "OPTIONS") {
-      await route.fulfill({ status: 204, headers: RPC_CORS_HEADERS, body: "" });
-      return;
-    }
     if (route.request().method() !== "POST") {
-      await route.fulfill({ status: 405, headers: RPC_CORS_HEADERS, body: "" });
+      await route.fulfill({ status: 405, body: "" });
       return;
     }
     const parameters = route.request().postDataJSON() as RpcParameters;
