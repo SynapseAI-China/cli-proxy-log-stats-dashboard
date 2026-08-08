@@ -7,32 +7,95 @@ async function text(path: string): Promise<string> {
 }
 
 describe("standalone Docker deployment", () => {
-  test("builds with public Vite variables and serves through Nginx", async () => {
+  test("proxies only the daily RPC through the Nginx origin", async () => {
+    await expect(
+      access(resolve(process.cwd(), "deploy/default.conf.template")),
+    ).resolves.toBeUndefined();
+    await expect(access(resolve(process.cwd(), "deploy/nginx.conf"))).rejects.toThrow();
+
+    const template = await text("deploy/default.conf.template");
+    const projectHost = "ldhknedocspavyunogwt.supabase.co";
+    const rpcTarget = `https://${projectHost}/rest/v1/rpc/get_public_daily_usage`;
+    const csp = template.match(/add_header Content-Security-Policy "([^"]+)"/)?.[1];
+    const apiErrorLocation = template.match(/location @api_error\s*\{([\s\S]*?)\}/)?.[1];
+
+    expect(template.match(/location = \/api\/daily\s*\{/g)).toHaveLength(1);
+    expect(template).toContain("limit_except POST");
+    expect(template).toContain("client_max_body_size 8k;");
+    expect(template.match(/\bproxy_pass\s+/g)).toHaveLength(1);
+    expect(template).toContain(`proxy_pass ${rpcTarget};`);
+    expect(template).toContain("proxy_ssl_server_name on;");
+    expect(template).toContain(`proxy_ssl_name ${projectHost};`);
+    expect(template).toContain(`proxy_set_header Host ${projectHost};`);
+    expect(template).toContain(
+      "proxy_set_header apikey ${SUPABASE_PUBLISHABLE_KEY};",
+    );
+    expect(template).toContain(
+      'proxy_set_header Authorization "Bearer ${SUPABASE_PUBLISHABLE_KEY}";',
+    );
+    expect(template).not.toMatch(/proxy_set_header\s+(?:apikey|Authorization)\s+\$http_/i);
+    expect(template).toContain("proxy_intercept_errors on;");
+    expect(template).toMatch(/error_page [^;]+ =502 @api_error;/);
+    expect(apiErrorLocation).toContain("internal;");
+    expect(apiErrorLocation).toContain("default_type application/json;");
+    expect(template).toContain(`return 502 '{"error":"request failed"}';`);
+    expect(csp).toContain("connect-src 'self';");
+    expect(csp).not.toContain(projectHost);
+
+    expect(template).toMatch(/location = \/healthz/);
+    expect(template).toContain('add_header Cache-Control "no-store" always;');
+    expect(template).toContain('add_header X-Content-Type-Options "nosniff" always;');
+    expect(template).toContain('add_header Referrer-Policy "no-referrer" always;');
+    expect(csp).toContain("frame-ancestors 'none'");
+    expect(csp).toContain("form-action 'none'");
+    expect(template).toContain("try_files $uri $uri/ /index.html;");
+  });
+
+  test("builds static assets without Supabase build credentials", async () => {
     const dockerfile = await text("Dockerfile");
     const compose = await text("docker-compose.yml");
-    const nginx = await text("deploy/nginx.conf");
-    const keyValidation =
-      "RUN node -e 'const key = process.env.VITE_SUPABASE_PUBLISHABLE_KEY ?? \"\"; if (!/^sb_publishable_[A-Za-z0-9_-]+$/.test(key)) { console.error(\"invalid public build configuration\"); process.exit(1); }'";
-    const keyValidationIndex = dockerfile.indexOf(keyValidation);
+    const runtimeStage = dockerfile.slice(dockerfile.indexOf("FROM nginx:1.29-alpine"));
 
     expect(dockerfile).toMatch(/FROM node:22-alpine AS build/);
-    expect(dockerfile).toMatch(/ARG VITE_SUPABASE_URL/);
-    expect(dockerfile).toMatch(/ARG VITE_SUPABASE_PUBLISHABLE_KEY/);
-    expect(dockerfile).toContain(
-      'RUN test "$VITE_SUPABASE_URL" = "https://ldhknedocspavyunogwt.supabase.co"',
-    );
-    expect.soft(keyValidationIndex).toBeGreaterThan(-1);
-    expect.soft(keyValidationIndex).toBeLessThan(dockerfile.indexOf("RUN npm run build"));
-    expect.soft(dockerfile).not.toMatch(/RUN[^\r\n]*\$VITE_SUPABASE_PUBLISHABLE_KEY/);
+    expect(dockerfile).not.toMatch(/\b(?:ARG|ENV)\s+VITE_SUPABASE/);
     expect(dockerfile).toMatch(/FROM nginx:1\.29-alpine/);
-    expect.soft(dockerfile).toMatch(
-      /FROM nginx:1\.29-alpine[\s\S]*RUN rm -rf \/usr\/share\/nginx\/html\/\*[\s\S]*COPY --from=build \/app\/dist \/usr\/share\/nginx\/html/,
+    expect(runtimeStage).toContain(
+      "COPY deploy/default.conf.template /etc/nginx/templates/default.conf.template",
+    );
+    expect(runtimeStage).toContain(
+      "COPY deploy/10-validate-env.sh /docker-entrypoint.d/10-validate-env.sh",
+    );
+    expect(runtimeStage).toContain("RUN chmod +x /docker-entrypoint.d/10-validate-env.sh");
+    expect(runtimeStage).toMatch(
+      /RUN rm -rf \/usr\/share\/nginx\/html\/\*[\s\S]*COPY --from=build \/app\/dist \/usr\/share\/nginx\/html/,
+    );
+    expect(runtimeStage.match(/COPY --from=build/g)).toHaveLength(1);
+
+    expect(compose).toContain("container_name: cli-proxy-log-stats-dashboard");
+    expect(compose).toContain("image: cli-proxy-log-stats-dashboard:local");
+    expect(compose).toContain("build:\n      context: .");
+    expect(compose).not.toMatch(/^\s+args:/m);
+    expect(compose).toContain(
+      "SUPABASE_PUBLISHABLE_KEY: ${VITE_SUPABASE_PUBLISHABLE_KEY:?VITE_SUPABASE_PUBLISHABLE_KEY is required}",
     );
     expect(compose).toMatch(/"80:80"/);
     expect(compose).toMatch(/restart: unless-stopped/);
+    expect(compose).toContain("no-new-privileges:true");
     expect(compose).toMatch(/\/healthz/);
-    expect(nginx).toMatch(/location = \/healthz/);
-    expect(nginx).toMatch(/connect-src https:\/\/ldhknedocspavyunogwt\.supabase\.co/);
+  });
+
+  test("validates only public runtime keys without disclosing rejected values", async () => {
+    const validator = await text("deploy/10-validate-env.sh");
+
+    expect(validator).toMatch(/^#!\/bin\/sh\r?\nset -eu\r?\n/);
+    expect(validator).toContain('key="${SUPABASE_PUBLISHABLE_KEY-}"');
+    expect(validator).toMatch(/case "\$key" in\s+sb_publishable_\?\*\)/);
+    expect(validator).toContain('suffix="${key#sb_publishable_}"');
+    expect(validator).toMatch(/case "\$suffix" in\s+\*\[!A-Za-z0-9_-\]\*\)/);
+    expect(validator).toMatch(/\*\)\s+invalid_config/);
+    expect(validator.match(/invalid public runtime configuration/g)).toHaveLength(1);
+    expect(validator).not.toMatch(/(?:echo|printf)[^\r\n]*(?:\$key|SUPABASE_PUBLISHABLE_KEY)/);
+    expect(validator).not.toMatch(/sb_secret_|eyJ[A-Za-z0-9_-]*\./);
   });
 
   test("contains only public environment placeholders", async () => {

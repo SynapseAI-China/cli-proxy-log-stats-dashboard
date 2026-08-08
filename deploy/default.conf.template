@@ -1,0 +1,46 @@
+server {
+    listen 80;
+    listen [::]:80;
+    server_name _;
+    root /usr/share/nginx/html;
+    index index.html;
+
+    add_header Cache-Control "no-store" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header Referrer-Policy "no-referrer" always;
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'" always;
+
+    location = /healthz {
+        access_log off;
+        default_type text/plain;
+        return 200 "ok\n";
+    }
+
+    location = /api/daily {
+        limit_except POST {
+            deny all;
+        }
+
+        client_max_body_size 8k;
+        proxy_ssl_server_name on;
+        proxy_ssl_name ldhknedocspavyunogwt.supabase.co;
+        proxy_set_header Host ldhknedocspavyunogwt.supabase.co;
+        proxy_set_header apikey ${SUPABASE_PUBLISHABLE_KEY};
+        proxy_set_header Authorization "Bearer ${SUPABASE_PUBLISHABLE_KEY}";
+        proxy_set_header Content-Type application/json;
+        proxy_set_header Accept application/json;
+        proxy_pass https://ldhknedocspavyunogwt.supabase.co/rest/v1/rpc/get_public_daily_usage;
+        proxy_intercept_errors on;
+        error_page 400 401 403 404 405 406 408 409 410 411 413 414 415 422 429 500 501 502 503 504 =502 @api_error;
+    }
+
+    location @api_error {
+        internal;
+        default_type application/json;
+        return 502 '{"error":"request failed"}';
+    }
+
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+}
