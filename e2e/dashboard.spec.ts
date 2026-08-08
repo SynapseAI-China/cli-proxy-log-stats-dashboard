@@ -8,12 +8,23 @@ function dateRange(from: string, to: string): string[] {
   return result;
 }
 
-function response(url: URL, overrides: Record<string, unknown> = {}) {
-  const from = url.searchParams.get("from")!;
-  const to = url.searchParams.get("to")!;
-  const page = Number(url.searchParams.get("page"));
+interface RpcParameters {
+  p_from: string;
+  p_to: string;
+  p_search: string;
+  p_page: number;
+  p_page_size: number;
+}
+
+const RPC_CORS_HEADERS = {
+  "access-control-allow-origin": "*",
+  "access-control-allow-headers": "apikey, content-type",
+  "access-control-allow-methods": "POST, OPTIONS",
+};
+
+function response(parameters: RpcParameters, overrides: Record<string, unknown> = {}) {
   const cell = {
-    date: to,
+    date: parameters.p_to,
     key_name: "运营一组",
     jsonl_bytes: "9007199254740993",
     gpt_bytes: "9007199254740000",
@@ -23,45 +34,68 @@ function response(url: URL, overrides: Record<string, unknown> = {}) {
   };
   return {
     timezone: "Asia/Hong_Kong",
-    from,
-    to,
+    from: parameters.p_from,
+    to: parameters.p_to,
     using_test_data: false,
-    pagination: { page, page_size: 5, total: 6 },
+    pagination: { page: parameters.p_page, page_size: 5, total: 6 },
     names: ["运营一组", "运营二组", "研发", "客服", "市场"],
-    days: dateRange(from, to),
+    days: dateRange(parameters.p_from, parameters.p_to),
     cells: [cell, { ...cell, key_name: "运营二组", jsonl_bytes: "0", gpt_bytes: "0", claude_bytes: "0" }],
     latest_sync_at: "2026-08-08T03:00:00Z",
     ...overrides,
   };
 }
 
-async function mockDaily(page: Page, responder: (url: URL, route: Route) => Promise<void> | void = async (_url, route) => {
-  await route.fulfill({ json: response(_url) });
-}) {
-  await page.route("**/*", async (route) => {
-    const url = new URL(route.request().url());
-    if (url.searchParams.get("api") === "daily") {
-      await responder(url, route);
+async function fulfillRpc(route: Route, body: unknown, status = 200): Promise<void> {
+  await route.fulfill({
+    status,
+    contentType: "application/json",
+    headers: RPC_CORS_HEADERS,
+    body: JSON.stringify(body),
+  });
+}
+
+async function mockDaily(
+  page: Page,
+  responder: (parameters: RpcParameters, route: Route) => Promise<void> | void = async (parameters, route) => {
+    await fulfillRpc(route, response(parameters));
+  },
+) {
+  await page.route("**/rest/v1/rpc/get_public_daily_usage", async (route) => {
+    if (route.request().method() === "OPTIONS") {
+      await route.fulfill({ status: 204, headers: RPC_CORS_HEADERS, body: "" });
       return;
     }
-    await route.continue();
+    if (route.request().method() !== "POST") {
+      await route.fulfill({ status: 405, headers: RPC_CORS_HEADERS, body: "" });
+      return;
+    }
+    const parameters = route.request().postDataJSON() as RpcParameters;
+    await responder(parameters, route);
   });
 }
 
 test("shows the initial seven-day semantic matrix with exact bytes", async ({ page }) => {
-  let requested: URL | undefined;
-  await mockDaily(page, async (url, route) => {
-    requested = url;
-    await route.fulfill({ json: response(url) });
+  let requested: RpcParameters | undefined;
+  let requestMethod: string | undefined;
+  let apiKey: string | undefined;
+  await mockDaily(page, async (parameters, route) => {
+    requested = parameters;
+    requestMethod = route.request().method();
+    apiKey = route.request().headers().apikey;
+    await fulfillRpc(route, response(parameters));
   });
   await page.goto("/");
 
   await expect(page.getByRole("heading", { name: "日志用量统计" })).toBeVisible();
   await expect(page.getByRole("table", { name: "每日 API Key 日志字节矩阵" })).toBeVisible();
   await expect(page.getByRole("button", { name: /运营一组.*9,007,199,254,740,993 B/ })).toBeVisible();
-  expect(requested?.searchParams.get("page_size")).toBe("5");
-  const from = Date.parse(`${requested?.searchParams.get("from")}T00:00:00Z`);
-  const to = Date.parse(`${requested?.searchParams.get("to")}T00:00:00Z`);
+  expect(requested).toBeDefined();
+  expect(requestMethod).toBe("POST");
+  expect(apiKey).toBe("sb_publishable_e2e");
+  expect(requested?.p_page_size).toBe(5);
+  const from = Date.parse(`${requested?.p_from}T00:00:00Z`);
+  const to = Date.parse(`${requested?.p_to}T00:00:00Z`);
   expect((to - from) / 86_400_000 + 1).toBe(7);
 });
 
@@ -89,13 +123,13 @@ test("persists thirty-day and custom ranges in the URL", async ({ page }) => {
 });
 
 test("persists search and moves through five-name pages", async ({ page }) => {
-  await mockDaily(page, async (url, route) => {
-    const requestedPage = Number(url.searchParams.get("page"));
-    await route.fulfill({ json: response(url, {
+  await mockDaily(page, async (parameters, route) => {
+    const requestedPage = parameters.p_page;
+    await fulfillRpc(route, response(parameters, {
       pagination: { page: requestedPage, page_size: 5, total: 6 },
-      names: requestedPage === 2 ? ["财务"] : response(url).names,
+      names: requestedPage === 2 ? ["财务"] : response(parameters).names,
       cells: [],
-    }) });
+    }));
   });
   await page.goto("/");
   await page.getByLabel("按名称搜索").fill("财务");
@@ -127,8 +161,8 @@ test("opens exact provider details by click and keyboard and closes with Escape"
 });
 
 test("shows a prominent test-data notice and an empty state", async ({ page }) => {
-  await mockDaily(page, async (_url, route) => {
-    await route.fulfill({ json: response(_url, { using_test_data: true, names: [], cells: [], pagination: { page: 1, page_size: 5, total: 0 } }) });
+  await mockDaily(page, async (parameters, route) => {
+    await fulfillRpc(route, response(parameters, { using_test_data: true, names: [], cells: [], pagination: { page: 1, page_size: 5, total: 0 } }));
   });
   await page.goto("/");
   await expect(page.getByRole("status")).toContainText("测试数据");
@@ -137,12 +171,12 @@ test("shows a prominent test-data notice and an empty state", async ({ page }) =
 
 test("hides backend details on RPC failure and retries", async ({ page }) => {
   let attempts = 0;
-  await mockDaily(page, async (_url, route) => {
+  await mockDaily(page, async (parameters, route) => {
     attempts += 1;
     if (attempts === 1) {
-      await route.fulfill({ status: 502, contentType: "application/json", body: JSON.stringify({ error: "secret rpc stack" }) });
+      await fulfillRpc(route, { error: "secret rpc stack" }, 502);
     } else {
-      await route.fulfill({ json: response(_url) });
+      await fulfillRpc(route, response(parameters));
     }
   });
   await page.goto("/");
@@ -168,9 +202,9 @@ test("supports mobile horizontal scrolling and keyboard cell activation", async 
 test("preserves an unsubmitted search draft, focus, and selection after a deferred response", async ({ page }) => {
   let release!: () => void;
   const gate = new Promise<void>((resolve) => { release = resolve; });
-  await mockDaily(page, async (url, route) => {
+  await mockDaily(page, async (parameters, route) => {
     await gate;
-    await route.fulfill({ json: response(url) });
+    await fulfillRpc(route, response(parameters));
   });
   await page.goto("/");
   const search = page.getByLabel("按名称搜索");
@@ -195,10 +229,10 @@ test("keeps an open cell dialog and focus while a refresh is loading", async ({ 
   let requestCount = 0;
   let releaseRefresh!: () => void;
   const refreshGate = new Promise<void>((resolve) => { releaseRefresh = resolve; });
-  await mockDaily(page, async (url, route) => {
+  await mockDaily(page, async (parameters, route) => {
     requestCount += 1;
     if (requestCount > 1) await refreshGate;
-    await route.fulfill({ json: response(url) });
+    await fulfillRpc(route, response(parameters));
   });
   await page.goto("/");
   const cellButton = page.getByRole("button", { name: /运营一组.*9,007,199,254,740,993 B/ });
@@ -227,14 +261,14 @@ test("keeps an open cell dialog and focus while a refresh is loading", async ({ 
 
 test("replaces auto page correction so back can reach an earlier filter state", async ({ page }) => {
   let requestCount = 0;
-  await mockDaily(page, async (url, route) => {
+  await mockDaily(page, async (parameters, route) => {
     requestCount += 1;
-    const isShrunkSecondPage = url.searchParams.get("search") === "财务" && url.searchParams.get("page") === "2";
-    await route.fulfill({ json: response(url, isShrunkSecondPage ? {
+    const isShrunkSecondPage = parameters.p_search === "财务" && parameters.p_page === 2;
+    await fulfillRpc(route, response(parameters, isShrunkSecondPage ? {
       pagination: { page: 2, page_size: 5, total: 1 },
       names: [],
       cells: [],
-    } : {}) });
+    } : {}));
   });
   await page.goto("/");
   await page.getByLabel("按名称搜索").fill("财务");
