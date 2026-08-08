@@ -1,88 +1,73 @@
-# Log Usage Dashboard
+# CLIProxy Log Stats Dashboard
 
-This directory contains the standalone Vite and Vanilla TypeScript frontend for the public log usage statistics Edge Function. It intentionally uses semantic HTML and CSS instead of a charting library so exact byte values remain readable and accessible.
+Public daily upload statistics for CLIProxy API key names. The Vite frontend
+calls the `SynapseAI Others` Supabase public RPC directly and is served by an
+Nginx Docker container.
 
-## Development
+## Security model
 
-Install the locked dependencies and start Vite:
+- The browser receives only a Supabase publishable key.
+- Private upload tables remain inaccessible to anonymous users.
+- The public frontend calls only `get_public_daily_usage`.
+- Never use a service-role key, database password, ingest token, or raw API key.
+
+## Local development
 
 ```bash
+cp .env.example .env.local
 npm ci
 npm run dev
 ```
 
-The development page calls the same-origin URL with `api=daily`. Use a local proxy or Playwright route mocks when the Edge Function is not serving the Vite page.
+Set `VITE_SUPABASE_PUBLISHABLE_KEY` in `.env.local` to the project's public
+Publishable Key. Environment files are ignored by Git.
 
-## Tests
-
-Run unit tests with Vitest and jsdom:
+## Verification
 
 ```bash
 npm test
-```
-
-Install the Playwright browser once, then run the mocked end-to-end suite:
-
-```bash
-npx playwright install chromium
 npm run test:e2e
-```
-
-The end-to-end tests do not require a deployed Supabase project.
-
-## Builds
-
-Create the regular Vite build:
-
-```bash
 npm run build
 ```
 
-Create a single-file build and update the Edge-importable TypeScript string module:
+## Docker
+
+Create an ignored `.env` file:
+
+```dotenv
+VITE_SUPABASE_URL=https://ldhknedocspavyunogwt.supabase.co
+VITE_SUPABASE_PUBLISHABLE_KEY=replace-with-publishable-key
+```
+
+The Docker build intentionally accepts only that exact Supabase URL so the
+frontend configuration stays aligned with the Nginx Content Security Policy.
+
+Then run:
 
 ```bash
-npm run build:edge
+docker compose config --quiet
+docker compose build --pull
+docker compose up -d
+curl --fail http://127.0.0.1/healthz
 ```
 
-`build:edge` verifies that JavaScript and CSS are inline, then writes `../supabase/functions/log-usage-dashboard/dashboard_html.ts`. Commit that generated module with the frontend source.
+The production URL is `http://3.108.152.203:80/`.
 
-## API contract
+## EC2 deployment
 
-The page sends a same-origin request with these query parameters:
+The repository is deployed at `/home/ubuntu/cli-proxy-log-stats-dashboard`.
+It must not be cloned inside `/home/ubuntu/CLIProxyAPI` and must not recreate or
+stop that project's containers.
 
-```text
-api=daily&from=YYYY-MM-DD&to=YYYY-MM-DD&search=...&page=1&page_size=5
+Update an existing deployment with:
+
+```bash
+cd /home/ubuntu/cli-proxy-log-stats-dashboard
+git pull --ff-only
+docker compose build --pull
+docker compose up -d dashboard
+docker compose ps dashboard
 ```
 
-The public response is:
-
-```ts
-interface PublicDailyUsageResponse {
-  timezone: string;
-  from: string;
-  to: string;
-  using_test_data: boolean;
-  pagination: { page: number; page_size: 5; total: number };
-  names: string[];
-  days: string[];
-  cells: Array<{
-    date: string;
-    key_name: string;
-    jsonl_bytes: string;
-    gpt_bytes: string;
-    claude_bytes: string;
-    grok_bytes: string;
-    batch_count: number;
-  }>;
-  latest_sync_at: string | null;
-}
-```
-
-All four byte fields are nonnegative base-10 strings. The frontend validates them at runtime and formats them as strings or `BigInt`; it never converts byte values to `Number`, so values above `2^53` stay exact.
-
-## Deployment order
-
-1. Run `npm ci`, `npm test`, and `npm run test:e2e`.
-2. Run `npm run build:edge` and review the generated TypeScript module.
-3. Deploy the database/RPC contract before the Edge Function.
-4. Deploy the Edge Function with the generated dashboard module.
+Rollback by checking out the previous known-good commit, rebuilding, and
+running `docker compose up -d dashboard` again.
