@@ -22,6 +22,14 @@ describe("Supabase public configuration", () => {
     [{ VITE_SUPABASE_URL: "https://project.supabase.co", VITE_SUPABASE_PUBLISHABLE_KEY: "sb_secret_example" }],
     [{ VITE_SUPABASE_URL: "https://project.supabase.co", VITE_SUPABASE_PUBLISHABLE_KEY: "eyJlegacyAnonOrServiceRoleJwt" }],
   ])("rejects unsafe or incomplete input without echoing it", (input) => {
-    expect(() => parseSupabaseConfig(input)).toThrow("dashboard configuration unavailable");
+    let thrown: unknown;
+    try {
+      parseSupabaseConfig(input);
+    } catch (error) {
+      thrown = error;
+    }
+
+    expect(thrown).toBeInstanceOf(Error);
+    expect((thrown as Error).message).toBe("dashboard configuration unavailable");
   });
 });
