@@ -24,8 +24,11 @@ Publishable Key. Environment files are ignored by Git.
 
 ## Verification
 
+Install the Playwright Chromium browser once, then run the verification suite:
+
 ```bash
 npm test
+npx playwright install chromium
 npm run test:e2e
 npm run build
 ```
@@ -67,7 +70,22 @@ git pull --ff-only
 docker compose build --pull
 docker compose up -d dashboard
 docker compose ps dashboard
+curl --fail --silent --show-error http://127.0.0.1/healthz
 ```
 
-Rollback by checking out the previous known-good commit, rebuilding, and
-running `docker compose up -d dashboard` again.
+Rollback to a known-good commit with:
+
+```bash
+cd /home/ubuntu/cli-proxy-log-stats-dashboard
+git switch --detach <known-good-commit>
+docker compose build --pull
+docker compose up -d dashboard
+curl --fail --silent --show-error http://127.0.0.1/healthz
+```
+
+Before the next normal update, restore the branch with:
+
+```bash
+git switch main
+git pull --ff-only
+```
