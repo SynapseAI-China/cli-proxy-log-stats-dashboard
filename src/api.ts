@@ -1,3 +1,4 @@
+import { getSupabaseConfig } from "./config";
 import type { DailyUsageCell, DailyUsageResponse, DashboardQuery } from "./types";
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -105,16 +106,23 @@ export function validateDailyResponse(value: unknown, query: DashboardQuery): Da
 }
 
 export async function fetchDailyUsage(query: DashboardQuery, signal?: AbortSignal): Promise<DailyUsageResponse> {
-  const url = new URL(window.location.href);
-  url.search = new URLSearchParams({
-    api: "daily",
-    from: query.from,
-    to: query.to,
-    search: query.search,
-    page: String(query.page),
-    page_size: "5",
-  }).toString();
-  const response = await fetch(url, { headers: { accept: "application/json" }, signal });
+  const { supabaseUrl, publishableKey } = getSupabaseConfig();
+  const response = await fetch(`${supabaseUrl}/rest/v1/rpc/get_public_daily_usage`, {
+    method: "POST",
+    headers: {
+      accept: "application/json",
+      apikey: publishableKey,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({
+      p_from: query.from,
+      p_to: query.to,
+      p_search: query.search,
+      p_page: query.page,
+      p_page_size: 5,
+    }),
+    signal,
+  });
   if (!response.ok) throw new Error("request failed");
   let raw: unknown;
   try {

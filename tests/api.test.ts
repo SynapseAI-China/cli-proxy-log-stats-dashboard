@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { fetchDailyUsage, validateDailyResponse } from "../src/api";
 import type { DailyUsageResponse, DashboardQuery } from "../src/types";
 
@@ -52,7 +52,72 @@ function validResponse(): DailyUsageResponse {
   };
 }
 
-afterEach(() => vi.unstubAllGlobals());
+beforeEach(() => {
+  vi.stubEnv("VITE_SUPABASE_URL", "https://project.supabase.co");
+  vi.stubEnv("VITE_SUPABASE_PUBLISHABLE_KEY", "sb_publishable_test");
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+});
+
+describe("daily API requests", () => {
+  test("posts the dashboard query to the public Supabase RPC", async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify(validResponse()), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    const controller = new AbortController();
+
+    await fetchDailyUsage(query, controller.signal);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledWith(
+      "https://project.supabase.co/rest/v1/rpc/get_public_daily_usage",
+      {
+        method: "POST",
+        headers: {
+          accept: "application/json",
+          apikey: "sb_publishable_test",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          p_from: "2026-08-02",
+          p_to: "2026-08-08",
+          p_search: "",
+          p_page: 1,
+          p_page_size: 5,
+        }),
+        signal: controller.signal,
+      },
+    );
+  });
+
+  test("rejects a non-success RPC response without exposing its body", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: "private database detail" }), {
+      status: 500,
+      headers: { "content-type": "application/json" },
+    })));
+
+    let caught: Error | undefined;
+    try {
+      await fetchDailyUsage(query);
+    } catch (error) {
+      caught = error as Error;
+    }
+
+    expect(caught?.message).toBe("request failed");
+    expect(caught?.message).not.toContain("private database detail");
+  });
+
+  test("rejects malformed RPC JSON", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("not-json", { status: 200 })));
+
+    await expect(fetchDailyUsage(query)).rejects.toThrow("invalid response");
+  });
+});
 
 describe("daily API response validation", () => {
   test("accepts missing cells, explicit zero, and decimal strings above 2^53", () => {
