@@ -117,9 +117,9 @@ docker compose ps dashboard
 curl --fail --silent --show-error http://127.0.0.1/healthz
 ```
 
-The first two commands preserve the currently running container's immutable
-image ID as `cli-proxy-log-stats-dashboard:rollback` before source or image
-changes begin.
+The image inspection and tagging commands preserve the currently running
+container's immutable image ID as `cli-proxy-log-stats-dashboard:rollback`
+before source or image changes begin.
 
 Roll back using the saved image with:
 
