@@ -18,6 +18,9 @@ describe("standalone Docker deployment", () => {
     const rpcTarget = `https://${projectHost}/rest/v1/rpc/get_public_daily_usage`;
     const csp = template.match(/add_header Content-Security-Policy "([^"]+)"/)?.[1];
     const apiErrorLocation = template.match(/location @api_error\s*\{([\s\S]*?)\}/)?.[1];
+    const genericErrorCodes = template
+      .match(/error_page ([^;]+) =502 @api_error;/)?.[1]
+      .split(/\s+/);
 
     expect(template.match(/location = \/api\/daily\s*\{/g)).toHaveLength(1);
     expect(template).toContain("limit_except POST");
@@ -33,9 +36,12 @@ describe("standalone Docker deployment", () => {
     expect(template).toContain(
       'proxy_set_header Authorization "Bearer ${SUPABASE_PUBLISHABLE_KEY}";',
     );
+    expect(template).toContain('proxy_set_header Range "";');
+    expect(template).toContain('proxy_set_header If-Range "";');
     expect(template).not.toMatch(/proxy_set_header\s+(?:apikey|Authorization)\s+\$http_/i);
     expect(template).toContain("proxy_intercept_errors on;");
     expect(template).toMatch(/error_page [^;]+ =502 @api_error;/);
+    expect(genericErrorCodes).toContain("416");
     expect(apiErrorLocation).toContain("internal;");
     expect(apiErrorLocation).toContain("default_type application/json;");
     expect(template).toContain(`return 502 '{"error":"request failed"}';`);

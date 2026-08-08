@@ -29,9 +29,11 @@ server {
         proxy_set_header Authorization "Bearer ${SUPABASE_PUBLISHABLE_KEY}";
         proxy_set_header Content-Type application/json;
         proxy_set_header Accept application/json;
+        proxy_set_header Range "";
+        proxy_set_header If-Range "";
         proxy_pass https://ldhknedocspavyunogwt.supabase.co/rest/v1/rpc/get_public_daily_usage;
         proxy_intercept_errors on;
-        error_page 400 401 403 404 405 406 408 409 410 411 413 414 415 422 429 500 501 502 503 504 =502 @api_error;
+        error_page 400 401 403 404 405 406 408 409 410 411 413 414 415 416 422 429 500 501 502 503 504 =502 @api_error;
     }
 
     location @api_error {
