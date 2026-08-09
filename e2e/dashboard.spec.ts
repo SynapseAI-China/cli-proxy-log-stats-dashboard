@@ -210,6 +210,27 @@ test("shows a prominent test-data notice and an empty state", async ({ page }) =
   await expect(page.getByText("当前条件下没有日志记录。", { exact: true })).toBeVisible();
 });
 
+test("does not render legacy unnamed identifiers", async ({ page }) => {
+  const hiddenNames = ["unauthenticated", "key-0123456789ab", "KEY-ABCDEF012345", "\t\u200B\u2060"];
+  await mockDaily(page, async (parameters, route) => {
+    const payload = response(parameters, {
+      pagination: { page: 1, page_size: 20, total: hiddenNames.length },
+      names: hiddenNames,
+    });
+    await fulfillRpc(route, {
+      ...payload,
+      cells: hiddenNames.map((key_name) => ({ ...payload.cells[0], key_name })),
+    });
+  });
+  await page.goto("/");
+
+  await expect(page.getByText("当前条件下没有日志记录。", { exact: true })).toBeVisible();
+  await expect(page.getByRole("table", { name: "每日 API Key 原始日志字节矩阵" })).toHaveCount(0);
+  for (const name of hiddenNames) {
+    await expect(page.getByText(name, { exact: true })).toHaveCount(0);
+  }
+});
+
 test("hides backend details on RPC failure and retries", async ({ page }) => {
   let attempts = 0;
   await mockDaily(page, async (parameters, route) => {

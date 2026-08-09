@@ -293,6 +293,23 @@ describe("daily API requests", () => {
     expect(() => mergeDailyUsagePages([first, second])).toThrow("invalid response");
   });
 
+  test("filters fallback and non-rendering names only after merging valid pages", () => {
+    const hiddenNames = ["unauthenticated", "key-0123456789ab", "KEY-ABCDEF012345", "\t\u200B\u2060"];
+    const visibleNames = ["key-operations", "key-123", "key-0123456789abc", "Unauthenticated Team", "  可见名称  "];
+    const names = [...hiddenNames, ...visibleNames];
+    const page: DailyUsagePageResponse = {
+      ...validResponse(),
+      pagination: { page: 1, page_size: DAILY_PAGE_SIZE, total: names.length },
+      names,
+      cells: names.map((name) => usageCell(name)),
+    };
+
+    const result = mergeDailyUsagePages([page]);
+
+    expect(result.names).toEqual(visibleNames);
+    expect(result.cells.map((cell) => cell.key_name)).toEqual(visibleNames);
+  });
+
   test("rejects a final unique-name count that differs from total", async () => {
     vi.stubGlobal("fetch", vi.fn(async (_input: string | URL | Request, request?: RequestInit) => {
       const page = requestPage(request!);

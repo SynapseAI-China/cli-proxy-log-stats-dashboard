@@ -7,6 +7,14 @@ import type {
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const DECIMAL = /^(?:0|[1-9]\d*)$/;
+const FALLBACK_KEY_NAME = /^key-[0-9a-f]{12}$/i;
+const NON_RENDERING_KEY_NAME_CHARACTERS = /[\p{White_Space}\p{Cc}\p{Cf}]/gu;
+
+function isDisplayableKeyName(name: string): boolean {
+  if (name === "unauthenticated" || FALLBACK_KEY_NAME.test(name)) return false;
+  return name.replace(NON_RENDERING_KEY_NAME_CHARACTERS, "").length > 0;
+}
+
 export const DAILY_PAGE_SIZE = 20;
 export const MAX_DAILY_NAMES = 2_000;
 export const MAX_DAILY_MATRIX_CELLS = 100_000;
@@ -236,15 +244,17 @@ export function mergeDailyUsagePages(
   });
 
   if (names.length !== first.pagination.total) throw new Error("invalid response");
+  const visibleNames = names.filter(isDisplayableKeyName);
+  const visibleNameSet = new Set(visibleNames);
   return {
     metric_basis: first.metric_basis,
     timezone: first.timezone,
     from: first.from,
     to: first.to,
     using_test_data: first.using_test_data,
-    names,
+    names: visibleNames,
     days: first.days,
-    cells,
+    cells: cells.filter((cell) => visibleNameSet.has(cell.key_name)),
     latest_sync_at: first.latest_sync_at,
   };
 }
