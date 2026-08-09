@@ -243,6 +243,7 @@ export function mergeDailyUsagePages(
   const cells: DailyUsageCell[] = [];
   const seenNames = new Set<string>();
   const seenCells = new Set<string>();
+  const namesWithCells = new Set<string>();
 
   pages.forEach((page, index) => {
     const expectedNameCount = expectedPageNameCount(
@@ -275,33 +276,41 @@ export function mergeDailyUsagePages(
       const key = JSON.stringify([cell.date, cell.key_name]);
       if (seenCells.has(key)) throw new Error("invalid response");
       seenCells.add(key);
+      namesWithCells.add(cell.key_name);
       cells.push(cell);
     });
   });
 
   if (
     names.length !== first.pagination.total ||
-    names.length !== first.summary.active_key_count
+    names.length !== first.summary.active_key_count ||
+    namesWithCells.size !== names.length ||
+    names.some((name) => !namesWithCells.has(name))
   ) {
     throw new Error("invalid response");
   }
-  const mergedSourceBytes = cells.reduce(
-    (total, cell) => total + BigInt(cell.source_bytes),
-    0n,
-  );
+  let mergedSourceBytes = 0n;
+  const dailySourceBytes = new Map<string, bigint>();
+  const dailyNames = new Map<string, Set<string>>();
+  for (const cell of cells) {
+    const sourceBytes = BigInt(cell.source_bytes);
+    mergedSourceBytes += sourceBytes;
+    dailySourceBytes.set(
+      cell.date,
+      (dailySourceBytes.get(cell.date) ?? 0n) + sourceBytes,
+    );
+    const namesForDay = dailyNames.get(cell.date) ?? new Set<string>();
+    namesForDay.add(cell.key_name);
+    dailyNames.set(cell.date, namesForDay);
+  }
   if (mergedSourceBytes !== BigInt(first.summary.source_bytes)) {
     throw new Error("invalid response");
   }
   for (const total of first.daily_totals) {
-    const dayCells = cells.filter((cell) => cell.date === total.date);
-    const dayBytes = dayCells.reduce(
-      (sum, cell) => sum + BigInt(cell.source_bytes),
-      0n,
-    );
     if (
-      dayBytes !== BigInt(total.source_bytes) ||
-      new Set(dayCells.map((cell) => cell.key_name)).size !==
-        total.active_key_count
+      (dailySourceBytes.get(total.date) ?? 0n) !==
+        BigInt(total.source_bytes) ||
+      (dailyNames.get(total.date)?.size ?? 0) !== total.active_key_count
     ) {
       throw new Error("invalid response");
     }

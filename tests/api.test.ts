@@ -271,6 +271,23 @@ describe("daily API requests", () => {
     await expect(fetchDailyUsage(query)).rejects.toThrow("invalid response");
   });
 
+  test("rejects a visible name that never appears in any merged cell", () => {
+    const response = validResponse();
+    response.cells = [usageCell()];
+    response.daily_totals = dailyTotals(1);
+
+    expect(() => mergeDailyUsagePages([response])).toThrow("invalid response");
+  });
+
+  test("rejects a hidden fallback name that never appears in any merged cell", () => {
+    const response = validResponse();
+    response.names = ["运营一组", "key-0123456789ab"];
+    response.cells = [usageCell()];
+    response.daily_totals = dailyTotals(1);
+
+    expect(() => mergeDailyUsagePages([response])).toThrow("invalid response");
+  });
+
   test("rejects pages whose name counts do not match their expected cardinality", () => {
     const first = multiPageResponse(1);
     const second = multiPageResponse(2);
