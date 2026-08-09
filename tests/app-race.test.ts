@@ -28,6 +28,7 @@ function responseFor(query: DashboardQuery, name: string): DailyUsageResponse {
     cells: [{
       date: query.to,
       key_name: name,
+      source_count: "1",
       source_bytes: "1",
       gpt_source_bytes: "1",
       claude_source_bytes: "0",
@@ -39,6 +40,20 @@ function responseFor(query: DashboardQuery, name: string): DailyUsageResponse {
       grok_bytes: "0",
       batch_count: 1,
     }],
+    summary: {
+      source_bytes: "1",
+      archive_count: 1,
+      archive_hour_count: 1,
+      active_key_count: 1,
+      day_count: days.length,
+    },
+    daily_totals: days.map((date) => ({
+      date,
+      source_bytes: date === query.to ? "1" : "0",
+      archive_count: date === query.to ? 1 : 0,
+      archive_hour_count: date === query.to ? 1 : 0,
+      active_key_count: date === query.to ? 1 : 0,
+    })),
     latest_sync_at: null,
   };
 }

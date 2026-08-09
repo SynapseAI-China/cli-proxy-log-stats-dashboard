@@ -6,9 +6,26 @@ export interface DashboardQuery {
 
 export type UsagePrecision = "exact" | "batch_only";
 
+export interface DailyUsageSummary {
+  source_bytes: string;
+  archive_count: number;
+  archive_hour_count: number;
+  active_key_count: number;
+  day_count: number;
+}
+
+export interface DailyUsageTotal {
+  date: string;
+  source_bytes: string;
+  archive_count: number;
+  archive_hour_count: number;
+  active_key_count: number;
+}
+
 export interface DailyUsageCell {
   date: string;
   key_name: string;
+  source_count: string;
   source_bytes: string;
   gpt_source_bytes: string;
   claude_source_bytes: string;
@@ -30,6 +47,8 @@ export interface DailyUsageResponse {
   names: string[];
   days: string[];
   cells: DailyUsageCell[];
+  summary: DailyUsageSummary;
+  daily_totals: DailyUsageTotal[];
   latest_sync_at: string | null;
 }
 
@@ -39,4 +58,24 @@ export interface DailyUsagePageResponse extends DailyUsageResponse {
     page_size: number;
     total: number;
   };
+}
+
+export interface HourlyUsageEntry {
+  hour_start: string;
+  source_count: string;
+  source_bytes: string;
+  gpt_source_bytes: string;
+  claude_source_bytes: string;
+  grok_source_bytes: string;
+  batch_count: number;
+  usage_precision: UsagePrecision;
+}
+
+export interface HourlyUsageResponse {
+  metric_basis: "source_bytes";
+  timezone: string;
+  date: string;
+  key_name: string;
+  latest_sync_at: string | null;
+  hours: HourlyUsageEntry[];
 }

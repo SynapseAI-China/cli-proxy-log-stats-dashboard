@@ -32,6 +32,7 @@ describe("matrix", () => {
     const zeroCell = {
       date: "2026-08-08",
       key_name: "运营一组",
+      source_count: "0",
       source_bytes: "0",
       gpt_source_bytes: "0",
       claude_source_bytes: "0",
@@ -54,6 +55,7 @@ test("maps provider byte fields to user-facing provider labels", () => {
   const result = providerBreakdown({
     date: "2026-08-08",
     key_name: "运营一组",
+    source_count: "2",
     source_bytes: "12",
     gpt_source_bytes: "3",
     claude_source_bytes: "4",

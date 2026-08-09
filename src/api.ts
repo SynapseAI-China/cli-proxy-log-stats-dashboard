@@ -2,59 +2,25 @@ import type {
   DailyUsageCell,
   DailyUsagePageResponse,
   DailyUsageResponse,
+  DailyUsageSummary,
+  DailyUsageTotal,
   DashboardQuery,
 } from "./types";
+import {
+  isDateString,
+  isDecimalString,
+  isRecord,
+  isSafeInteger,
+  isTimestampOrNull,
+  isTimezone,
+} from "./api-validation";
 
-const DATE = /^\d{4}-\d{2}-\d{2}$/;
-const DECIMAL = /^(?:0|[1-9]\d*)$/;
 export const DAILY_PAGE_SIZE = 20;
 export const MAX_DAILY_NAMES = 2_000;
-export const MAX_DAILY_MATRIX_CELLS = 100_000;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function isInteger(value: unknown, minimum = 0): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= minimum;
-}
-
-function isDateString(value: unknown): value is string {
-  if (typeof value !== "string" || !DATE.test(value)) return false;
-  const [year, month, day] = value.split("-").map(Number);
-  const parsed = new Date(Date.UTC(year, month - 1, day));
-  return parsed.getUTCFullYear() === year && parsed.getUTCMonth() === month - 1 && parsed.getUTCDate() === day;
-}
-
-function isTimezone(value: unknown): value is string {
-  if (typeof value !== "string" || value.length === 0 || value.length > 100) return false;
-  try {
-    new Intl.DateTimeFormat("zh-CN", { timeZone: value }).format();
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function isTimestampOrNull(value: unknown): value is string | null {
-  if (value === null) return true;
-  if (typeof value !== "string") return false;
-  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|[+-](\d{2}):(\d{2}))$/.exec(value);
-  if (match === null) return false;
-  const [, year, month, day, hour, minute, second, offsetHour, offsetMinute] = match;
-  if (!isDateString(`${year}-${month}-${day}`) || Number(hour) > 23 || Number(minute) > 59 || Number(second) > 59) {
-    return false;
-  }
-  if (offsetHour !== undefined && (Number(offsetHour) > 23 || Number(offsetMinute) > 59)) return false;
-  return !Number.isNaN(Date.parse(value));
-}
+export const MAX_DAILY_POSITIONS = 100_000;
 
 function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((entry) => typeof entry === "string");
-}
-
-function isDecimalString(value: unknown): value is string {
-  return typeof value === "string" && DECIMAL.test(value);
 }
 
 function isCell(value: unknown): value is DailyUsageCell {
@@ -62,11 +28,13 @@ function isCell(value: unknown): value is DailyUsageCell {
   if (!isDateString(value.date)) return false;
   if (typeof value.key_name !== "string" || value.key_name.length === 0) return false;
   if (![
+    "source_count",
     "source_bytes",
     "gpt_source_bytes",
     "claude_source_bytes",
     "grok_source_bytes",
-  ].every((field) => isDecimalString(value[field])) || !isInteger(value.batch_count)) {
+  ].every((field) => isDecimalString(value[field])) ||
+    !isSafeInteger(value.batch_count)) {
     return false;
   }
   if (value.usage_precision === "exact") {
@@ -80,6 +48,24 @@ function isCell(value: unknown): value is DailyUsageCell {
     );
   }
   return false;
+}
+
+function isSummary(value: unknown): value is DailyUsageSummary {
+  return isRecord(value) &&
+    isDecimalString(value.source_bytes) &&
+    isSafeInteger(value.archive_count) &&
+    isSafeInteger(value.archive_hour_count) &&
+    isSafeInteger(value.active_key_count) &&
+    isSafeInteger(value.day_count, 1);
+}
+
+function isDailyTotal(value: unknown): value is DailyUsageTotal {
+  return isRecord(value) &&
+    isDateString(value.date) &&
+    isDecimalString(value.source_bytes) &&
+    isSafeInteger(value.archive_count) &&
+    isSafeInteger(value.archive_hour_count) &&
+    isSafeInteger(value.active_key_count);
 }
 
 function expectedDays(from: string, to: string): string[] {
@@ -107,9 +93,14 @@ export function validateDailyPageResponse(
     typeof value.using_test_data !== "boolean" ||
     !isStringArray(value.names) || !isStringArray(value.days) ||
     !Array.isArray(value.cells) || !value.cells.every(isCell) ||
+    !isSummary(value.summary) ||
+    !Array.isArray(value.daily_totals) ||
+    !value.daily_totals.every(isDailyTotal) ||
     !isTimestampOrNull(value.latest_sync_at) ||
-    !isRecord(value.pagination) || !isInteger(value.pagination.page, 1) ||
-    value.pagination.page_size !== DAILY_PAGE_SIZE || !isInteger(value.pagination.total)) {
+    !isRecord(value.pagination) ||
+    !isSafeInteger(value.pagination.page, 1) ||
+    value.pagination.page_size !== DAILY_PAGE_SIZE ||
+    !isSafeInteger(value.pagination.total)) {
     return null;
   }
   if (!isDateString(query.from) || !isDateString(query.to) || query.from > query.to ||
@@ -118,11 +109,27 @@ export function validateDailyPageResponse(
     return null;
   }
 
+  const days = value.days;
+  const dailyTotals = value.daily_totals;
+  const summary = value.summary;
   const requiredDays = expectedDays(query.from, query.to);
-  if (value.days.length !== requiredDays.length ||
-    !value.days.every((day, index) => isDateString(day) && day === requiredDays[index])) {
+  if (days.length !== requiredDays.length ||
+    !days.every((day, index) => isDateString(day) && day === requiredDays[index])) {
     return null;
   }
+  if (
+    dailyTotals.length !== days.length ||
+    !dailyTotals.every((total, index) => total.date === days[index]) ||
+    summary.day_count !== days.length ||
+    summary.active_key_count !== value.pagination.total
+  ) {
+    return null;
+  }
+  const dailySourceBytes = dailyTotals.reduce(
+    (total, entry) => total + BigInt(entry.source_bytes),
+    0n,
+  );
+  if (dailySourceBytes !== BigInt(summary.source_bytes)) return null;
   if (value.names.length !== expectedPageNameCount(value.pagination.total, expectedPage) ||
     value.names.some((name) => name.length === 0) ||
     new Set(value.names).size !== value.names.length) {
@@ -186,6 +193,41 @@ function sameStrings(left: string[], right: string[]): boolean {
     left.every((value, index) => value === right[index]);
 }
 
+function sameSummary(
+  left: DailyUsageSummary,
+  right: DailyUsageSummary,
+): boolean {
+  return left.source_bytes === right.source_bytes &&
+    left.archive_count === right.archive_count &&
+    left.archive_hour_count === right.archive_hour_count &&
+    left.active_key_count === right.active_key_count &&
+    left.day_count === right.day_count;
+}
+
+function sameDailyTotals(
+  left: DailyUsageTotal[],
+  right: DailyUsageTotal[],
+): boolean {
+  return left.length === right.length && left.every((entry, index) => {
+    const candidate = right[index];
+    return entry.date === candidate.date &&
+      entry.source_bytes === candidate.source_bytes &&
+      entry.archive_count === candidate.archive_count &&
+      entry.archive_hour_count === candidate.archive_hour_count &&
+      entry.active_key_count === candidate.active_key_count;
+  });
+}
+
+const HIDDEN_FINGERPRINT = /^key-[0-9a-f]{12}$/i;
+const NON_VISIBLE = /[\p{White_Space}\p{Cc}\p{Cf}]/gu;
+
+export function isPublicKeyName(name: string): boolean {
+  if (name === "unauthenticated" || HIDDEN_FINGERPRINT.test(name)) {
+    return false;
+  }
+  return name.replace(NON_VISIBLE, "").length > 0;
+}
+
 export function mergeDailyUsagePages(
   pages: DailyUsagePageResponse[],
 ): DailyUsageResponse {
@@ -217,7 +259,9 @@ export function mergeDailyUsagePages(
       page.to === first.to &&
       page.using_test_data === first.using_test_data &&
       page.latest_sync_at === first.latest_sync_at &&
-      sameStrings(page.days, first.days);
+      sameStrings(page.days, first.days) &&
+      sameSummary(page.summary, first.summary) &&
+      sameDailyTotals(page.daily_totals, first.daily_totals);
     if (!metadataMatches || page.names.length !== expectedNameCount) {
       throw new Error("invalid response");
     }
@@ -235,16 +279,48 @@ export function mergeDailyUsagePages(
     });
   });
 
-  if (names.length !== first.pagination.total) throw new Error("invalid response");
+  if (
+    names.length !== first.pagination.total ||
+    names.length !== first.summary.active_key_count
+  ) {
+    throw new Error("invalid response");
+  }
+  const mergedSourceBytes = cells.reduce(
+    (total, cell) => total + BigInt(cell.source_bytes),
+    0n,
+  );
+  if (mergedSourceBytes !== BigInt(first.summary.source_bytes)) {
+    throw new Error("invalid response");
+  }
+  for (const total of first.daily_totals) {
+    const dayCells = cells.filter((cell) => cell.date === total.date);
+    const dayBytes = dayCells.reduce(
+      (sum, cell) => sum + BigInt(cell.source_bytes),
+      0n,
+    );
+    if (
+      dayBytes !== BigInt(total.source_bytes) ||
+      new Set(dayCells.map((cell) => cell.key_name)).size !==
+        total.active_key_count
+    ) {
+      throw new Error("invalid response");
+    }
+  }
+
+  const visibleNames = names.filter(isPublicKeyName);
+  const visibleNameSet = new Set(visibleNames);
+  const visibleCells = cells.filter((cell) => visibleNameSet.has(cell.key_name));
   return {
     metric_basis: first.metric_basis,
     timezone: first.timezone,
     from: first.from,
     to: first.to,
     using_test_data: first.using_test_data,
-    names,
+    names: visibleNames,
     days: first.days,
-    cells,
+    cells: visibleCells,
+    summary: first.summary,
+    daily_totals: first.daily_totals,
     latest_sync_at: first.latest_sync_at,
   };
 }
@@ -255,7 +331,8 @@ export async function fetchDailyUsage(
 ): Promise<DailyUsageResponse> {
   const first = await fetchDailyPage(query, 1, signal);
   if (first.pagination.total > MAX_DAILY_NAMES ||
-    BigInt(first.pagination.total) * BigInt(first.days.length) > BigInt(MAX_DAILY_MATRIX_CELLS)) {
+    BigInt(first.pagination.total) * BigInt(first.days.length) >
+      BigInt(MAX_DAILY_POSITIONS)) {
     throw new Error("invalid response");
   }
   const pageCount = Math.max(
