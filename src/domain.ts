@@ -2,14 +2,39 @@ import type { DailyUsageCell } from "./types";
 
 const DECIMAL = /^(?:0|[1-9]\d*)$/;
 
-export function formatDecimalBytes(value: string): string {
-  if (!DECIMAL.test(value)) throw new Error("Invalid decimal byte string");
-  const groups: string[] = [];
-  for (let end = value.length; end > 0; end -= 3) {
-    groups.unshift(value.slice(Math.max(0, end - 3), end));
-  }
-  return `${groups.join(",")} B`;
+const BYTE_BASE = 1024n;
+const BYTE_UNITS = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"] as const;
+
+function formatScaledBytes(bytes: bigint, divisor: bigint, digits: number): string {
+  const factor = 10n ** BigInt(digits);
+  const rounded = (bytes * factor + divisor / 2n) / divisor;
+  if (digits === 0) return rounded.toString();
+  const whole = rounded / factor;
+  const fraction = (rounded % factor).toString().padStart(digits, "0");
+  return `${whole}.${fraction}`;
 }
+
+export function formatBytes(value: string): string {
+  if (!DECIMAL.test(value)) throw new Error("Invalid decimal byte string");
+  const bytes = BigInt(value);
+  if (bytes === 0n) return "0 B";
+
+  let unitIndex = 0;
+  let divisor = 1n;
+  while (unitIndex < BYTE_UNITS.length - 1 && bytes >= divisor * BYTE_BASE) {
+    divisor *= BYTE_BASE;
+    unitIndex += 1;
+  }
+
+  const digits = unitIndex === 0 || bytes >= divisor * 100n
+    ? 0
+    : bytes >= divisor * 10n
+      ? 1
+      : 2;
+  return `${formatScaledBytes(bytes, divisor, digits)} ${BYTE_UNITS[unitIndex]}`;
+}
+
+export const formatDecimalBytes = formatBytes;
 
 function matrixKey(date: string, name: string): string {
   return JSON.stringify([date, name]);

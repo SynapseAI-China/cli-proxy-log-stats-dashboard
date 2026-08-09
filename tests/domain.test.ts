@@ -1,19 +1,29 @@
 import { describe, expect, test } from "vitest";
 import {
   buildMatrix,
-  formatDecimalBytes,
+  formatBytes,
   providerBreakdown,
 } from "../src/domain";
 
-describe("decimal byte handling", () => {
-  test("formats values larger than 2^53 without Number conversion", () => {
-    expect(formatDecimalBytes("9007199254740993")).toBe(
-      "9,007,199,254,740,993 B",
-    );
+describe("IEC byte formatting", () => {
+  test.each([
+    ["0", "0 B"],
+    ["1023", "1023 B"],
+    ["1024", "1.00 KiB"],
+    [(10n * 1024n ** 2n).toString(), "10.0 MiB"],
+    [(100n * 1024n ** 3n).toString(), "100 GiB"],
+    [(449n * 1024n ** 4n / 100n).toString(), "4.49 TiB"],
+  ])("formats %s as %s", (value, expected) => {
+    expect(formatBytes(value)).toBe(expected);
   });
 
-  test("keeps explicit zero visible", () => {
-    expect(formatDecimalBytes("0")).toBe("0 B");
+  test("keeps the precision band exact above Number.MAX_SAFE_INTEGER", () => {
+    const justBelowTenPiB = 10n * 1024n ** 5n - 1n;
+    expect(formatBytes(justBelowTenPiB.toString())).toBe("10.00 PiB");
+  });
+
+  test("rejects invalid decimal strings", () => {
+    expect(() => formatBytes("-1")).toThrow("Invalid decimal byte string");
   });
 });
 
