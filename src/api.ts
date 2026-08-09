@@ -8,6 +8,8 @@ import type {
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const DECIMAL = /^(?:0|[1-9]\d*)$/;
 export const DAILY_PAGE_SIZE = 20;
+export const MAX_DAILY_NAMES = 2_000;
+export const MAX_DAILY_MATRIX_CELLS = 100_000;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -88,6 +90,13 @@ function expectedDays(from: string, to: string): string[] {
   return result;
 }
 
+function expectedPageNameCount(total: number, page: number): number {
+  return Math.min(
+    DAILY_PAGE_SIZE,
+    Math.max(0, total - (page - 1) * DAILY_PAGE_SIZE),
+  );
+}
+
 export function validateDailyPageResponse(
   value: unknown,
   query: DashboardQuery,
@@ -114,7 +123,8 @@ export function validateDailyPageResponse(
     !value.days.every((day, index) => isDateString(day) && day === requiredDays[index])) {
     return null;
   }
-  if (value.names.length > DAILY_PAGE_SIZE || value.names.some((name) => name.length === 0) ||
+  if (value.names.length !== expectedPageNameCount(value.pagination.total, expectedPage) ||
+    value.names.some((name) => name.length === 0) ||
     new Set(value.names).size !== value.names.length) {
     return null;
   }
@@ -193,6 +203,10 @@ export function mergeDailyUsagePages(
   const seenCells = new Set<string>();
 
   pages.forEach((page, index) => {
+    const expectedNameCount = expectedPageNameCount(
+      first.pagination.total,
+      index + 1,
+    );
     const metadataMatches =
       page.pagination.page === index + 1 &&
       page.pagination.page_size === first.pagination.page_size &&
@@ -204,7 +218,9 @@ export function mergeDailyUsagePages(
       page.using_test_data === first.using_test_data &&
       page.latest_sync_at === first.latest_sync_at &&
       sameStrings(page.days, first.days);
-    if (!metadataMatches) throw new Error("invalid response");
+    if (!metadataMatches || page.names.length !== expectedNameCount) {
+      throw new Error("invalid response");
+    }
 
     page.names.forEach((name) => {
       if (seenNames.has(name)) throw new Error("invalid response");
@@ -238,15 +254,17 @@ export async function fetchDailyUsage(
   signal?: AbortSignal,
 ): Promise<DailyUsageResponse> {
   const first = await fetchDailyPage(query, 1, signal);
+  if (first.pagination.total > MAX_DAILY_NAMES ||
+    BigInt(first.pagination.total) * BigInt(first.days.length) > BigInt(MAX_DAILY_MATRIX_CELLS)) {
+    throw new Error("invalid response");
+  }
   const pageCount = Math.max(
     1,
     Math.ceil(first.pagination.total / DAILY_PAGE_SIZE),
   );
-  const remaining = await Promise.all(
-    Array.from(
-      { length: pageCount - 1 },
-      (_, index) => fetchDailyPage(query, index + 2, signal),
-    ),
-  );
-  return mergeDailyUsagePages([first, ...remaining]);
+  const pages = [first];
+  for (let page = 2; page <= pageCount; page += 1) {
+    pages.push(await fetchDailyPage(query, page, signal));
+  }
+  return mergeDailyUsagePages(pages);
 }

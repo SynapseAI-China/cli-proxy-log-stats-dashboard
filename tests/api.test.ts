@@ -149,6 +149,76 @@ describe("daily API requests", () => {
     expect(result).not.toHaveProperty("pagination");
   });
 
+  test("rejects a total above the all-name limit before requesting page two", async () => {
+    const requestedPages: number[] = [];
+    const fetchMock = vi.fn(async (_input: string | URL | Request, request?: RequestInit) => {
+      const page = requestPage(request!);
+      requestedPages.push(page);
+      return responseJson({
+        ...validResponse(),
+        pagination: { page, page_size: DAILY_PAGE_SIZE, total: 2_001 },
+        names: page === 1 ? allNames.slice(0, DAILY_PAGE_SIZE) : [],
+        cells: [],
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(fetchDailyUsage(query)).rejects.toThrow("invalid response");
+
+    expect(requestedPages).toEqual([1]);
+  });
+
+  test("rejects a matrix above the cell limit before requesting page two", async () => {
+    const matrixQuery: DashboardQuery = {
+      from: "2026-01-01",
+      to: "2026-02-20",
+      search: "",
+    };
+    const matrixDays = Array.from({ length: 51 }, (_, index) =>
+      new Date(Date.UTC(2026, 0, index + 1)).toISOString().slice(0, 10));
+    const requestedPages: number[] = [];
+    const fetchMock = vi.fn(async (_input: string | URL | Request, request?: RequestInit) => {
+      const page = requestPage(request!);
+      requestedPages.push(page);
+      return responseJson({
+        ...validResponse(),
+        from: matrixQuery.from,
+        to: matrixQuery.to,
+        pagination: { page, page_size: DAILY_PAGE_SIZE, total: 2_000 },
+        names: page === 1 ? allNames.slice(0, DAILY_PAGE_SIZE) : [],
+        days: matrixDays,
+        cells: [],
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(fetchDailyUsage(matrixQuery)).rejects.toThrow("invalid response");
+
+    expect(requestedPages).toEqual([1]);
+  });
+
+  test("stops requesting later pages after a page-two failure", async () => {
+    const threePageNames = Array.from({ length: 41 }, (_, index) => `人员 ${index + 1}`);
+    const requestedPages: number[] = [];
+    const fetchMock = vi.fn(async (_input: string | URL | Request, request?: RequestInit) => {
+      const page = requestPage(request!);
+      requestedPages.push(page);
+      if (page === 2) return responseJson({ error: "private database detail" }, 500);
+      const start = (page - 1) * DAILY_PAGE_SIZE;
+      return responseJson({
+        ...validResponse(),
+        pagination: { page, page_size: DAILY_PAGE_SIZE, total: threePageNames.length },
+        names: threePageNames.slice(start, start + DAILY_PAGE_SIZE),
+        cells: [],
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(fetchDailyUsage(query)).rejects.toThrow("request failed");
+
+    expect(requestedPages).toEqual([1, 2]);
+  });
+
   test("rejects a non-success page-two response without exposing its body", async () => {
     vi.stubGlobal("fetch", vi.fn(async (_input: string | URL | Request, request?: RequestInit) => {
       return requestPage(request!) === 1
@@ -235,6 +305,17 @@ describe("daily API requests", () => {
     }));
 
     await expect(fetchDailyUsage(query)).rejects.toThrow("invalid response");
+  });
+
+  test("rejects pages whose name counts do not match their expected cardinality", () => {
+    const first = multiPageResponse(1);
+    const second = multiPageResponse(2);
+    first.names = allNames.slice(0, 19);
+    first.cells = [];
+    second.names = allNames.slice(19);
+    second.cells = [];
+
+    expect(() => mergeDailyUsagePages([first, second])).toThrow("invalid response");
   });
 
   test.each([
