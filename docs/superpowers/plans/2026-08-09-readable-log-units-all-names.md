@@ -108,7 +108,12 @@ export function formatBytes(value: string): string {
       : 2;
   return `${formatScaledBytes(bytes, divisor, digits)} ${BYTE_UNITS[unitIndex]}`;
 }
+
+export const formatDecimalBytes = formatBytes;
 ~~~
+
+Keep this compatibility alias through Task 1 so the existing application still
+builds. Task 4 removes it after every caller switches to `formatBytes`.
 
 - [ ] **Step 4: Run the formatter test and verify GREEN**
 
@@ -116,9 +121,11 @@ Run:
 
 ~~~bash
 npm test -- tests/domain.test.ts
+npm run build
 ~~~
 
-Expected: PASS.
+Expected: formatter tests pass and the compatibility alias keeps the existing
+application build green.
 
 - [ ] **Step 5: Commit the formatter**
 
@@ -248,10 +255,14 @@ Add failure tests:
 await expect(fetchDailyUsage(query)).rejects.toThrow("invalid response");
 ~~~
 
-Use this assertion once when page 2 repeats a page-1 name, and once when page
-2 changes \`latest_sync_at\`. Retain the existing malformed JSON, masked HTTP
-error, provider-sum, precision, timestamp, day, and cell validation cases, but
-call \`validateDailyPageResponse(value, query, expectedPage)\`.
+Use this assertion when page 2 repeats a page-1 name. Add a table-driven page-2
+metadata test for changes to `timezone`, `using_test_data`, `pagination.total`,
+`days`, and `latest_sync_at`; invalid `metric_basis`, `page_size`, range, and
+page number remain per-page validator failures. Add a page-2 HTTP failure test,
+a page-2 `AbortError` propagation test, and an assertion that every request
+receives the original `AbortSignal`. Retain the existing malformed JSON, masked
+HTTP error, provider-sum, precision, timestamp, day, and cell validation cases,
+but call \`validateDailyPageResponse(value, query, expectedPage)\`.
 
 - [ ] **Step 2: Run API tests and verify RED**
 
@@ -322,6 +333,74 @@ Add \`mergeDailyUsagePages\` that:
 - requires the final unique name count to equal \`pagination.total\`;
 - returns the common fields without pagination.
 
+Implement the merge with this structure:
+
+~~~ts
+function sameStrings(left: string[], right: string[]): boolean {
+  return left.length === right.length &&
+    left.every((value, index) => value === right[index]);
+}
+
+export function mergeDailyUsagePages(
+  pages: DailyUsagePageResponse[],
+): DailyUsageResponse {
+  if (pages.length === 0) throw new Error("invalid response");
+  const first = pages[0];
+  const expectedPageCount = Math.max(
+    1,
+    Math.ceil(first.pagination.total / DAILY_PAGE_SIZE),
+  );
+  if (pages.length !== expectedPageCount) throw new Error("invalid response");
+
+  const names: string[] = [];
+  const cells: DailyUsageCell[] = [];
+  const seenNames = new Set<string>();
+  const seenCells = new Set<string>();
+
+  pages.forEach((page, index) => {
+    const metadataMatches =
+      page.pagination.page === index + 1 &&
+      page.pagination.page_size === first.pagination.page_size &&
+      page.pagination.total === first.pagination.total &&
+      page.metric_basis === first.metric_basis &&
+      page.timezone === first.timezone &&
+      page.from === first.from &&
+      page.to === first.to &&
+      page.using_test_data === first.using_test_data &&
+      page.latest_sync_at === first.latest_sync_at &&
+      sameStrings(page.days, first.days);
+    if (!metadataMatches) throw new Error("invalid response");
+
+    page.names.forEach((name) => {
+      if (seenNames.has(name)) throw new Error("invalid response");
+      seenNames.add(name);
+      names.push(name);
+    });
+    page.cells.forEach((cell) => {
+      const key = JSON.stringify([cell.date, cell.key_name]);
+      if (seenCells.has(key)) throw new Error("invalid response");
+      seenCells.add(key);
+      cells.push(cell);
+    });
+  });
+
+  if (names.length !== first.pagination.total) {
+    throw new Error("invalid response");
+  }
+  return {
+    metric_basis: first.metric_basis,
+    timezone: first.timezone,
+    from: first.from,
+    to: first.to,
+    using_test_data: first.using_test_data,
+    names,
+    days: first.days,
+    cells,
+    latest_sync_at: first.latest_sync_at,
+  };
+}
+~~~
+
 Implement \`fetchDailyUsage\` as:
 
 ~~~ts
@@ -375,9 +454,12 @@ In \`tests/app-race.test.ts\`, remove \`page\` from URLs and fixtures and remove
 In \`e2e/dashboard.spec.ts\`:
 
 - make default responses return \`page_size: 20\`;
+- add a sixth default name (for example `财务`) so the default fixture has six
+  unique names when `pagination.total` is 6;
 - expect \`6.22 PiB\` for the current large source-byte fixture;
 - replace the pagination scenario with a 21-name responder that returns 20
-  names on page 1 and one on page 2;
+  names on page 1 and one on page 2, with `cells: []` on page 2 so every cell
+  remains scoped to a name in that page;
 - assert the first and twenty-first names are both column headers;
 - assert \`上一页\` and \`下一页\` buttons do not exist;
 - assert the URL contains no \`page\` parameter after loading a legacy
@@ -410,6 +492,8 @@ In \`src/app.ts\`:
 - delete \`renderPagination\`;
 - delete \`[data-page]\` event binding;
 - replace every \`formatDecimalBytes\` call with \`formatBytes\`.
+- delete the temporary `formatDecimalBytes` compatibility alias from
+  `src/domain.ts` after the final caller is migrated.
 
 Delete \`.pagination\` rules from \`src/styles.css\`, including the mobile media
 query overrides.
@@ -506,4 +590,4 @@ git log -6 --oneline
 ~~~
 
 Expected: clean working tree and commits for the design, plan, formatter,
-page-free state, all-page fetching, page-free matrix, and README update.
+coordinated all-name dashboard migration, and README update.
