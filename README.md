@@ -79,7 +79,7 @@ not include or print the runtime key. Check the local container with:
 curl --fail --silent --show-error \
   --request POST \
   --header 'Content-Type: application/json' \
-  --data '{"p_from":"2026-01-01","p_to":"2026-01-31","p_search":"","p_page":1,"p_page_size":5}' \
+  --data '{"p_from":"2026-01-01","p_to":"2026-01-31","p_search":"","p_page":1,"p_page_size":20}' \
   http://127.0.0.1/api/daily
 ```
 
@@ -89,9 +89,11 @@ Check the deployed server with the identical request body:
 curl --fail --silent --show-error \
   --request POST \
   --header 'Content-Type: application/json' \
-  --data '{"p_from":"2026-01-01","p_to":"2026-01-31","p_search":"","p_page":1,"p_page_size":5}' \
+  --data '{"p_from":"2026-01-01","p_to":"2026-01-31","p_search":"","p_page":1,"p_page_size":20}' \
   http://3.108.152.203:80/api/daily
 ```
+
+The browser uses the RPC's maximum 20-name transport page and automatically loads additional pages before rendering one all-name matrix.
 
 ## EC2 deployment
 

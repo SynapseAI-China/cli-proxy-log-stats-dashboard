@@ -195,7 +195,7 @@ describe("standalone Docker deployment", () => {
       p_to: "2026-01-31",
       p_search: "",
       p_page: 1,
-      p_page_size: 5,
+      p_page_size: 20,
     };
     const expectedURLs = [
       "http://127.0.0.1/api/daily",
