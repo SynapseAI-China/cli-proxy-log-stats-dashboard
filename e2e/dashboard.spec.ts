@@ -362,18 +362,33 @@ test("merges 20/20/4 daily pages into summaries and one-page drill-downs", async
   await expect(page.getByRole("button", { name: "下一页" })).toHaveCount(0);
 
   const middleDay = dayTrigger(page, FIXTURE_DATES[1]);
+  const middleDayPanel = page.locator(`#${await middleDay
+    .getAttribute("aria-controls")}`);
   await middleDay.focus();
   await middleDay.press("Enter");
+  await expect(middleDay).toHaveAttribute("aria-expanded", "true");
+  await expect(middleDayPanel).toBeVisible();
   await expect(middleDay).toBeFocused();
   await expect(page.locator(
     '[data-action="toggle-day"][aria-expanded="true"]',
   )).toHaveCount(1);
 
   const firstPerson = personTrigger(page, HUGE_NAME);
+  const firstPersonPanel = page.locator(`#${await firstPerson
+    .getAttribute("aria-controls")}`);
   await firstPerson.focus();
   await firstPerson.press("Space");
+  await expect(firstPerson).toHaveAttribute("aria-expanded", "true");
+  await expect(firstPersonPanel).toBeVisible();
   await expect(firstPerson).toBeFocused();
-  await personTrigger(page, SEARCH_NAME).click();
+  const secondPerson = personTrigger(page, SEARCH_NAME);
+  const secondPersonPanel = page.locator(`#${await secondPerson
+    .getAttribute("aria-controls")}`);
+  await secondPerson.click();
+  await expect(firstPerson).toHaveAttribute("aria-expanded", "false");
+  await expect(firstPersonPanel).toBeHidden();
+  await expect(secondPerson).toHaveAttribute("aria-expanded", "true");
+  await expect(secondPersonPanel).toBeVisible();
   await expect(page.locator(
     '[data-action="toggle-person"][aria-expanded="true"]',
   )).toHaveCount(1);
