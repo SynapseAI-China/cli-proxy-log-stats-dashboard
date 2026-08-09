@@ -576,6 +576,7 @@ export class DashboardApp {
     ).forEach((button) => {
       button.addEventListener("click", () => {
         const date = button.dataset.date ?? null;
+        this.cancelHourlyRequest();
         this.interaction.expandedDay = this.interaction.expandedDay === date
           ? null
           : date;

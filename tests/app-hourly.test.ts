@@ -128,20 +128,6 @@ function emptyDailyResponse(): DailyUsageResponse {
   const response = dailyResponse();
   response.names = [];
   response.cells = [];
-  response.summary = {
-    ...response.summary,
-    source_bytes: "0",
-    archive_count: 0,
-    archive_hour_count: 0,
-    active_key_count: 0,
-  };
-  response.daily_totals = response.daily_totals.map((total) => ({
-    ...total,
-    source_bytes: "0",
-    archive_count: 0,
-    archive_hour_count: 0,
-    active_key_count: 0,
-  }));
   return response;
 }
 
@@ -186,6 +172,14 @@ function personButton(root: HTMLElement, name: string): HTMLButtonElement {
     root.querySelectorAll<HTMLButtonElement>('[data-action="toggle-person"]'),
   ).find((candidate) => candidate.textContent?.includes(name));
   if (button === undefined) throw new Error(`Missing person ${name}`);
+  return button;
+}
+
+function dayButton(root: HTMLElement, date: string): HTMLButtonElement {
+  const button = root.querySelector<HTMLButtonElement>(
+    `[data-action="toggle-day"][data-date="${date}"]`,
+  );
+  if (button === null) throw new Error(`Missing day ${date}`);
   return button;
 }
 
@@ -316,6 +310,129 @@ describe("lazy archive-hour loading", () => {
     expect(requests).toHaveLength(2);
     expect(requests[0].signal?.aborted).toBe(true);
     expect(requests[1].query.date).toBe("2026-08-07");
+
+    requests[0].deferred.resolve(hourlyResponse("2026-08-08", "乙", "999"));
+    await flush();
+    expect(root.textContent).not.toContain("999 B");
+    expect(root.textContent).toContain("正在加载归档小时");
+
+    requests[1].deferred.resolve(hourlyResponse("2026-08-07", "乙", "17"));
+    await flush();
+    expect(root.querySelector('[data-hour="0"]')?.textContent).toContain("17 B");
+  });
+
+  test("aborts an hourly request when the dashboard query changes", async () => {
+    const requests: Array<{
+      signal: AbortSignal | undefined;
+      deferred: Deferred<HourlyUsageResponse>;
+    }> = [];
+    const hourlyFetcher: HourlyFetcher = (_query, signal) => {
+      const pending = deferred<HourlyUsageResponse>();
+      requests.push({ signal, deferred: pending });
+      return pending.promise;
+    };
+    const root = startApp(async () => dailyResponse(), hourlyFetcher);
+    await flush();
+
+    personButton(root, "乙").click();
+    tabButton(root, "hour").click();
+    const search = root.querySelector<HTMLInputElement>('input[name="search"]')!;
+    search.value = "refresh";
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    root.querySelector<HTMLFormElement>("#search-form")!.dispatchEvent(
+      new SubmitEvent("submit", { bubbles: true, cancelable: true }),
+    );
+
+    expect(requests[0].signal?.aborted).toBe(true);
+    await flush();
+    expect(requests).toHaveLength(2);
+
+    requests[0].deferred.resolve(hourlyResponse("2026-08-08", "乙", "999"));
+    await flush();
+    expect(root.textContent).not.toContain("999 B");
+
+    requests[1].deferred.resolve(hourlyResponse("2026-08-08", "乙", "25"));
+    await flush();
+    expect(root.querySelector('[data-hour="0"]')?.textContent).toContain("25 B");
+  });
+
+  test("aborts an hourly request when switching back to the day tab", async () => {
+    const requests: Array<{
+      signal: AbortSignal | undefined;
+      deferred: Deferred<HourlyUsageResponse>;
+    }> = [];
+    const root = startApp(async () => dailyResponse(), (_query, signal) => {
+      const pending = deferred<HourlyUsageResponse>();
+      requests.push({ signal, deferred: pending });
+      return pending.promise;
+    });
+    await flush();
+
+    personButton(root, "乙").click();
+    tabButton(root, "hour").click();
+    tabButton(root, "day").click();
+    expect(requests[0].signal?.aborted).toBe(true);
+
+    requests[0].deferred.resolve(hourlyResponse("2026-08-08", "乙", "999"));
+    await flush();
+    expect(root.textContent).not.toContain("999 B");
+
+    tabButton(root, "hour").click();
+    expect(requests).toHaveLength(2);
+  });
+
+  test("aborts an hourly request when its person is collapsed", async () => {
+    const requests: Array<{
+      signal: AbortSignal | undefined;
+      deferred: Deferred<HourlyUsageResponse>;
+    }> = [];
+    const root = startApp(async () => dailyResponse(), (_query, signal) => {
+      const pending = deferred<HourlyUsageResponse>();
+      requests.push({ signal, deferred: pending });
+      return pending.promise;
+    });
+    await flush();
+
+    personButton(root, "乙").click();
+    tabButton(root, "hour").click();
+    personButton(root, "乙").click();
+    expect(requests[0].signal?.aborted).toBe(true);
+
+    requests[0].deferred.resolve(hourlyResponse("2026-08-08", "乙", "999"));
+    await flush();
+    expect(root.textContent).not.toContain("999 B");
+
+    personButton(root, "乙").click();
+    tabButton(root, "hour").click();
+    expect(requests).toHaveLength(2);
+  });
+
+  test("aborts and invalidates hourly work when the daily expansion changes", async () => {
+    const requests: Array<{
+      signal: AbortSignal | undefined;
+      deferred: Deferred<HourlyUsageResponse>;
+    }> = [];
+    const root = startApp(async () => dailyResponse(), (_query, signal) => {
+      const pending = deferred<HourlyUsageResponse>();
+      requests.push({ signal, deferred: pending });
+      return pending.promise;
+    });
+    await flush();
+
+    personButton(root, "乙").click();
+    tabButton(root, "hour").click();
+    dayButton(root, "2026-08-07").click();
+    expect(requests[0].signal?.aborted).toBe(true);
+
+    requests[0].deferred.resolve(hourlyResponse("2026-08-08", "乙", "999"));
+    await flush();
+    expect(root.textContent).not.toContain("999 B");
+
+    tabButton(root, "hour").click();
+    expect(requests).toHaveLength(2);
+    requests[1].deferred.resolve(hourlyResponse("2026-08-08", "乙", "26"));
+    await flush();
+    expect(root.querySelector('[data-hour="0"]')?.textContent).toContain("26 B");
   });
 
   test("aborts an hourly request opened while a successful daily refresh removes that person", async () => {
@@ -327,8 +444,14 @@ describe("lazy archive-hour loading", () => {
     };
     const hourlyPending = deferred<HourlyUsageResponse>();
     let hourlySignal: AbortSignal | undefined;
-    const root = startApp(dailyFetcher, async (_query, signal) => {
+    let snapshotAtHourlyAbort = "";
+    let root!: HTMLElement;
+    root = startApp(dailyFetcher, async (_query, signal) => {
       hourlySignal = signal;
+      signal?.addEventListener("abort", () => {
+        window.dispatchEvent(new Event("offline"));
+        snapshotAtHourlyAbort = root.textContent ?? "";
+      }, { once: true });
       return hourlyPending.promise;
     });
     await flush();
@@ -346,6 +469,7 @@ describe("lazy archive-hour loading", () => {
     refreshed.resolve(dailyResponseWithoutFirstPerson());
     await flush();
     expect(hourlySignal?.aborted).toBe(true);
+    expect(snapshotAtHourlyAbort).toContain("甲");
     expect(root.textContent).not.toContain("甲");
   });
 });
@@ -450,20 +574,54 @@ describe("hourly cache and local errors", () => {
 });
 
 describe("application lifecycle and fallback states", () => {
-  test("stop is idempotent and removes global navigation listeners", async () => {
-    const dailyFetcher = vi.fn<DailyFetcher>(async () => dailyResponse());
-    startApp(
-      dailyFetcher,
-      async (query) => hourlyResponse(query.date, query.keyName),
-    );
+  test("stop is idempotent, aborts requests, and removes global listeners", async () => {
+    const dailyPending = deferred<DailyUsageResponse>();
+    const dailySignals: Array<AbortSignal | undefined> = [];
+    let dailyAttempt = 0;
+    const dailyFetcher = vi.fn<DailyFetcher>(async (_query, signal) => {
+      dailySignals.push(signal);
+      dailyAttempt += 1;
+      return dailyAttempt === 1 ? dailyResponse() : dailyPending.promise;
+    });
+    const hourlyPending = deferred<HourlyUsageResponse>();
+    const hourlyFetcher = vi.fn<HourlyFetcher>(async (_query, signal) => {
+      hourlySignal = signal;
+      return hourlyPending.promise;
+    });
+    let hourlySignal: AbortSignal | undefined;
+    const root = startApp(dailyFetcher, hourlyFetcher);
     await flush();
+
+    const search = root.querySelector<HTMLInputElement>('input[name="search"]')!;
+    search.value = "pending";
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    root.querySelector<HTMLFormElement>("#search-form")!.dispatchEvent(
+      new SubmitEvent("submit", { bubbles: true, cancelable: true }),
+    );
+    personButton(root, "乙").click();
+    tabButton(root, "hour").click();
     const app = activeApps.pop()!;
 
     app.stop();
     app.stop();
+    expect(dailySignals[1]?.aborted).toBe(true);
+    expect(hourlySignal?.aborted).toBe(true);
+
+    const stoppedMarkup = root.innerHTML;
+    const stoppedShell = root.firstElementChild;
+    window.history.pushState(
+      null,
+      "",
+      "/?from=2026-08-06&to=2026-08-08&search=stopped",
+    );
     window.dispatchEvent(new PopStateEvent("popstate"));
+    window.dispatchEvent(new Event("online"));
+    window.dispatchEvent(new Event("offline"));
     await flush();
-    expect(dailyFetcher).toHaveBeenCalledTimes(1);
+    expect(dailyFetcher).toHaveBeenCalledTimes(2);
+    expect(hourlyFetcher).toHaveBeenCalledTimes(1);
+    expect(root.innerHTML).toBe(stoppedMarkup);
+    expect(root.firstElementChild).toBe(stoppedShell);
   });
 
   test("preserves a focused filter draft and caret across loading and success renders", async () => {
@@ -505,7 +663,8 @@ describe("application lifecycle and fallback states", () => {
     await flush();
 
     expect(root.textContent).toContain("已上传归档日志总计");
-    expect(root.textContent).toContain("0 B");
+    expect(root.textContent).toContain("30 B");
+    expect(root.textContent).toContain("20 B");
     expect(root.textContent).toContain("当前筛选条件下没有可见名称");
   });
 });
@@ -535,7 +694,7 @@ describe("accordion, tabs, and focus", () => {
     expect(document.activeElement?.textContent).toContain("甲");
   });
 
-  test("supports Arrow, Home, and End activation with focus on the selected tab", async () => {
+  test("supports ArrowLeft, ArrowRight, Home, and End activation with focus on the selected tab", async () => {
     const root = startApp(
       async () => dailyResponse(),
       async (query) => ({
@@ -555,7 +714,7 @@ describe("accordion, tabs, and focus", () => {
     expect(document.activeElement).toBe(tabButton(root, "hour"));
 
     tabButton(root, "hour").dispatchEvent(new KeyboardEvent("keydown", {
-      key: "Home",
+      key: "ArrowLeft",
       bubbles: true,
     }));
     expect(tabButton(root, "day").getAttribute("aria-selected")).toBe("true");
@@ -567,5 +726,12 @@ describe("accordion, tabs, and focus", () => {
     }));
     expect(tabButton(root, "hour").getAttribute("aria-selected")).toBe("true");
     expect(document.activeElement).toBe(tabButton(root, "hour"));
+
+    tabButton(root, "hour").dispatchEvent(new KeyboardEvent("keydown", {
+      key: "Home",
+      bubbles: true,
+    }));
+    expect(tabButton(root, "day").getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(tabButton(root, "day"));
   });
 });
