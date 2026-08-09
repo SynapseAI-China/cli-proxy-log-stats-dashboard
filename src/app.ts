@@ -1,5 +1,5 @@
 import { fetchDailyUsage } from "./api";
-import { buildMatrix, formatDecimalBytes, intensityLevel, providerBreakdown } from "./domain";
+import { buildMatrix, formatBytes, intensityLevel, providerBreakdown } from "./domain";
 import type { DailyUsageCell, DailyUsageResponse, DashboardQuery } from "./types";
 import {
   encodeDashboardQuery,
@@ -18,10 +18,6 @@ function escapeHtml(value: string): string {
     '"': "&quot;",
     "'": "&#039;",
   })[character]!);
-}
-
-function pageCount(total: number): number {
-  return Math.max(1, Math.ceil(total / 5));
 }
 
 export type DailyFetcher = (query: DashboardQuery, signal?: AbortSignal) => Promise<DailyUsageResponse>;
@@ -101,11 +97,6 @@ export class DashboardApp {
       if (this.controller !== controller) return;
       this.data = data;
       this.failed = false;
-      const lastPage = pageCount(data.pagination.total);
-      if (data.pagination.total > 0 && query.page > lastPage) {
-        this.updateQuery({ ...this.query, page: lastPage }, "replace");
-        return;
-      }
     } catch (error) {
       if (this.controller !== controller) return;
       if (error instanceof DOMException && error.name === "AbortError") return;
@@ -125,7 +116,7 @@ export class DashboardApp {
       hasData: this.data !== null,
       error: this.failed,
       online: navigator.onLine,
-      empty: this.data?.pagination.total === 0,
+      empty: this.data?.names.length === 0,
       usingTestData: this.data?.using_test_data ?? false,
     });
     const banners = [
@@ -194,7 +185,7 @@ export class DashboardApp {
     if (empty) {
       return '<section class="state-card"><h2>暂无数据</h2><p>当前条件下没有日志记录。</p></section>';
     }
-    return `${this.renderSummary()}${this.renderTable()}${this.renderPagination()}`;
+    return `${this.renderSummary()}${this.renderTable()}`;
   }
 
   private renderSummary(): string {
@@ -225,7 +216,7 @@ export class DashboardApp {
         if (entry === undefined) {
           return `<td class="missing"><span aria-label="${escapeHtml(name)}，${escapeHtml(day)}，无记录">—<small>无记录</small></span></td>`;
         }
-        const formatted = formatDecimalBytes(entry.source_bytes);
+        const formatted = formatBytes(entry.source_bytes);
         const encoded = encodeURIComponent(JSON.stringify([entry.date, entry.key_name]));
         const precision = entry.usage_precision === "batch_only" ? " · 历史口径" : "";
         return `<td class="intensity-${intensityLevel(entry.source_bytes, maximum)}"><button type="button" class="cell-button" data-cell="${encoded}" data-focus-key="cell-${encoded}" aria-label="${escapeHtml(name)}，${escapeHtml(day)}，${escapeHtml(formatted)}"><strong>${escapeHtml(formatted)}</strong><small>${entry.batch_count} 批${precision}</small></button></td>`;
@@ -233,12 +224,6 @@ export class DashboardApp {
       return `<tr><th scope="row">${escapeHtml(day)}</th>${cells}</tr>`;
     }).join("");
     return `<section class="matrix-section" aria-labelledby="matrix-heading"><div class="section-heading"><div><h2 id="matrix-heading">每日原始日志字节</h2><p>数值为服务器上传器记录的完整原始日志字节；“无记录”与 0 B 分开显示。</p></div><p class="legend" aria-label="蓝色深浅仅辅助表示相对用量">浅色 → 深色：相对用量</p></div><div class="table-scroll" data-testid="matrix-scroll" data-focus-key="matrix-scroll" tabindex="0"><table aria-label="每日 API Key 原始日志字节矩阵"><caption class="sr-only">日期为行，API Key Name 为列的原始日志字节矩阵</caption><thead><tr><th scope="col">日期</th>${headers}</tr></thead><tbody>${rows}</tbody></table></div></section>`;
-  }
-
-  private renderPagination(): string {
-    const pagination = this.data!.pagination;
-    const pages = pageCount(pagination.total);
-    return `<nav class="pagination" aria-label="人员分页"><button type="button" data-page="${pagination.page - 1}" data-focus-key="page-previous" ${pagination.page <= 1 ? "disabled" : ""}>上一页</button><p>第 ${pagination.page} / ${pages} 页，共 ${pagination.total} 个名称</p><button type="button" data-page="${pagination.page + 1}" data-focus-key="page-next" ${pagination.page >= pages ? "disabled" : ""}>下一页</button></nav>`;
   }
 
   private bindEvents(): void {
@@ -257,7 +242,7 @@ export class DashboardApp {
         const range = quickRange(days, localToday());
         this.drafts.from = range.from;
         this.drafts.to = range.to;
-        this.updateQuery({ ...this.query, ...range, page: 1 });
+        this.updateQuery({ ...this.query, ...range });
       });
     });
     this.root.querySelector<HTMLFormElement>("#date-form")?.addEventListener("submit", (event) => {
@@ -271,15 +256,12 @@ export class DashboardApp {
         this.render();
         return;
       }
-      this.updateQuery({ ...this.query, from, to, page: 1 });
+      this.updateQuery({ ...this.query, from, to });
     });
     this.root.querySelector<HTMLFormElement>("#search-form")?.addEventListener("submit", (event) => {
       event.preventDefault();
       const values = new FormData(event.currentTarget as HTMLFormElement);
-      this.updateQuery({ ...this.query, search: String(values.get("search") ?? "").trim(), page: 1 });
-    });
-    this.root.querySelectorAll<HTMLButtonElement>("[data-page]").forEach((button) => {
-      button.addEventListener("click", () => this.updateQuery({ ...this.query, page: Number(button.dataset.page) }));
+      this.updateQuery({ ...this.query, search: String(values.get("search") ?? "").trim() });
     });
     this.root.querySelector<HTMLButtonElement>("[data-retry]")?.addEventListener("click", () => void this.load());
     this.root.querySelectorAll<HTMLButtonElement>("[data-cell]").forEach((button) => {
@@ -350,9 +332,9 @@ export class DashboardApp {
     const content = dialog?.querySelector<HTMLElement>("#details-content") ?? null;
     if (dialog === null || content === null) return;
     const jsonlDetail = cell.usage_precision === "exact" && cell.jsonl_bytes !== null
-      ? `<div><dt>归一化 JSONL 总字节</dt><dd>${escapeHtml(formatDecimalBytes(cell.jsonl_bytes))}</dd></div>`
+      ? `<div><dt>归一化 JSONL 总字节</dt><dd>${escapeHtml(formatBytes(cell.jsonl_bytes))}</dd></div>`
       : "<div><dt>JSONL 精度</dt><dd>历史无逐人精确 JSONL</dd></div>";
-    content.innerHTML = `<dl class="details"><div><dt>日期</dt><dd>${escapeHtml(cell.date)}</dd></div><div><dt>API Key Name</dt><dd>${escapeHtml(cell.key_name)}</dd></div><div><dt>原始日志总字节</dt><dd>${escapeHtml(formatDecimalBytes(cell.source_bytes))}</dd></div>${providerBreakdown(cell).map((provider) => `<div><dt>${provider.label} 原始日志字节</dt><dd>${escapeHtml(formatDecimalBytes(provider.bytes))}</dd></div>`).join("")}${jsonlDetail}<div><dt>批次</dt><dd>批次数：${cell.batch_count}</dd></div></dl>`;
+    content.innerHTML = `<dl class="details"><div><dt>日期</dt><dd>${escapeHtml(cell.date)}</dd></div><div><dt>API Key Name</dt><dd>${escapeHtml(cell.key_name)}</dd></div><div><dt>原始日志总字节</dt><dd>${escapeHtml(formatBytes(cell.source_bytes))}</dd></div>${providerBreakdown(cell).map((provider) => `<div><dt>${provider.label} 原始日志字节</dt><dd>${escapeHtml(formatBytes(provider.bytes))}</dd></div>`).join("")}${jsonlDetail}<div><dt>批次</dt><dd>批次数：${cell.batch_count}</dd></div></dl>`;
     if (!dialog.open) dialog.showModal();
     if (focusClose) dialog.querySelector<HTMLButtonElement>("[data-close]")?.focus();
   }

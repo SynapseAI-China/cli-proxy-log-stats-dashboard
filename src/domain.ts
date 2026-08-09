@@ -34,8 +34,6 @@ export function formatBytes(value: string): string {
   return `${formatScaledBytes(bytes, divisor, digits)} ${BYTE_UNITS[unitIndex]}`;
 }
 
-export const formatDecimalBytes = formatBytes;
-
 function matrixKey(date: string, name: string): string {
   return JSON.stringify([date, name]);
 }

@@ -23,7 +23,6 @@ function responseFor(query: DashboardQuery, name: string): DailyUsageResponse {
     from: query.from,
     to: query.to,
     using_test_data: false,
-    pagination: { page: query.page, page_size: 5, total: 1 },
     names: [name],
     days,
     cells: [{
@@ -50,7 +49,7 @@ async function flush(): Promise<void> {
 }
 
 test("an obsolete request cannot clear loading or overwrite data after popstate navigation", async () => {
-  window.history.replaceState(null, "", "/?from=2026-08-02&to=2026-08-08&search=old&page=1");
+  window.history.replaceState(null, "", "/?from=2026-08-02&to=2026-08-08&search=old");
   const requests: Array<{ query: DashboardQuery; deferred: Deferred<DailyUsageResponse> }> = [];
   const fetcher: DailyFetcher = (requestQuery) => {
     const pending = deferred<DailyUsageResponse>();
@@ -62,7 +61,7 @@ test("an obsolete request cannot clear loading or overwrite data after popstate 
   new DashboardApp(root, fetcher).start();
   expect(requests).toHaveLength(1);
 
-  window.history.pushState(null, "", "/?from=2026-07-10&to=2026-08-08&search=new&page=1");
+  window.history.pushState(null, "", "/?from=2026-07-10&to=2026-08-08&search=new");
   window.dispatchEvent(new PopStateEvent("popstate"));
   expect(requests).toHaveLength(2);
 

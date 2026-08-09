@@ -1,7 +1,13 @@
-import type { DailyUsageCell, DailyUsageResponse, DashboardQuery } from "./types";
+import type {
+  DailyUsageCell,
+  DailyUsagePageResponse,
+  DailyUsageResponse,
+  DashboardQuery,
+} from "./types";
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const DECIMAL = /^(?:0|[1-9]\d*)$/;
+export const DAILY_PAGE_SIZE = 20;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -82,7 +88,11 @@ function expectedDays(from: string, to: string): string[] {
   return result;
 }
 
-export function validateDailyResponse(value: unknown, query: DashboardQuery): DailyUsageResponse | null {
+export function validateDailyPageResponse(
+  value: unknown,
+  query: DashboardQuery,
+  expectedPage: number,
+): DailyUsagePageResponse | null {
   if (!isRecord(value) || value.metric_basis !== "source_bytes" || !isTimezone(value.timezone) ||
     !isDateString(value.from) || !isDateString(value.to) ||
     typeof value.using_test_data !== "boolean" ||
@@ -90,12 +100,12 @@ export function validateDailyResponse(value: unknown, query: DashboardQuery): Da
     !Array.isArray(value.cells) || !value.cells.every(isCell) ||
     !isTimestampOrNull(value.latest_sync_at) ||
     !isRecord(value.pagination) || !isInteger(value.pagination.page, 1) ||
-    value.pagination.page_size !== 5 || !isInteger(value.pagination.total)) {
+    value.pagination.page_size !== DAILY_PAGE_SIZE || !isInteger(value.pagination.total)) {
     return null;
   }
   if (!isDateString(query.from) || !isDateString(query.to) || query.from > query.to ||
     value.from !== query.from || value.to !== query.to || value.from > value.to ||
-    value.pagination.page !== query.page || value.pagination.page_size !== 5) {
+    value.pagination.page !== expectedPage) {
     return null;
   }
 
@@ -104,7 +114,7 @@ export function validateDailyResponse(value: unknown, query: DashboardQuery): Da
     !value.days.every((day, index) => isDateString(day) && day === requiredDays[index])) {
     return null;
   }
-  if (value.names.length > 5 || value.names.some((name) => name.length === 0) ||
+  if (value.names.length > DAILY_PAGE_SIZE || value.names.some((name) => name.length === 0) ||
     new Set(value.names).size !== value.names.length) {
     return null;
   }
@@ -125,10 +135,14 @@ export function validateDailyResponse(value: unknown, query: DashboardQuery): Da
       return null;
     }
   }
-  return value as unknown as DailyUsageResponse;
+  return value as unknown as DailyUsagePageResponse;
 }
 
-export async function fetchDailyUsage(query: DashboardQuery, signal?: AbortSignal): Promise<DailyUsageResponse> {
+async function fetchDailyPage(
+  query: DashboardQuery,
+  page: number,
+  signal?: AbortSignal,
+): Promise<DailyUsagePageResponse> {
   const response = await fetch("/api/daily", {
     method: "POST",
     headers: {
@@ -139,8 +153,8 @@ export async function fetchDailyUsage(query: DashboardQuery, signal?: AbortSigna
       p_from: query.from,
       p_to: query.to,
       p_search: query.search,
-      p_page: query.page,
-      p_page_size: 5,
+      p_page: page,
+      p_page_size: DAILY_PAGE_SIZE,
     }),
     signal,
   });
@@ -148,10 +162,91 @@ export async function fetchDailyUsage(query: DashboardQuery, signal?: AbortSigna
   let raw: unknown;
   try {
     raw = await response.json();
-  } catch {
+  } catch (error) {
+    if (error instanceof Error && error.name === "AbortError") throw error;
     throw new Error("invalid response");
   }
-  const data = validateDailyResponse(raw, query);
+  const data = validateDailyPageResponse(raw, query, page);
   if (data === null) throw new Error("invalid response");
   return data;
+}
+
+function sameStrings(left: string[], right: string[]): boolean {
+  return left.length === right.length &&
+    left.every((value, index) => value === right[index]);
+}
+
+export function mergeDailyUsagePages(
+  pages: DailyUsagePageResponse[],
+): DailyUsageResponse {
+  if (pages.length === 0) throw new Error("invalid response");
+  const first = pages[0];
+  const expectedPageCount = Math.max(
+    1,
+    Math.ceil(first.pagination.total / DAILY_PAGE_SIZE),
+  );
+  if (pages.length !== expectedPageCount) throw new Error("invalid response");
+
+  const names: string[] = [];
+  const cells: DailyUsageCell[] = [];
+  const seenNames = new Set<string>();
+  const seenCells = new Set<string>();
+
+  pages.forEach((page, index) => {
+    const metadataMatches =
+      page.pagination.page === index + 1 &&
+      page.pagination.page_size === first.pagination.page_size &&
+      page.pagination.total === first.pagination.total &&
+      page.metric_basis === first.metric_basis &&
+      page.timezone === first.timezone &&
+      page.from === first.from &&
+      page.to === first.to &&
+      page.using_test_data === first.using_test_data &&
+      page.latest_sync_at === first.latest_sync_at &&
+      sameStrings(page.days, first.days);
+    if (!metadataMatches) throw new Error("invalid response");
+
+    page.names.forEach((name) => {
+      if (seenNames.has(name)) throw new Error("invalid response");
+      seenNames.add(name);
+      names.push(name);
+    });
+    page.cells.forEach((cell) => {
+      const key = JSON.stringify([cell.date, cell.key_name]);
+      if (seenCells.has(key)) throw new Error("invalid response");
+      seenCells.add(key);
+      cells.push(cell);
+    });
+  });
+
+  if (names.length !== first.pagination.total) throw new Error("invalid response");
+  return {
+    metric_basis: first.metric_basis,
+    timezone: first.timezone,
+    from: first.from,
+    to: first.to,
+    using_test_data: first.using_test_data,
+    names,
+    days: first.days,
+    cells,
+    latest_sync_at: first.latest_sync_at,
+  };
+}
+
+export async function fetchDailyUsage(
+  query: DashboardQuery,
+  signal?: AbortSignal,
+): Promise<DailyUsageResponse> {
+  const first = await fetchDailyPage(query, 1, signal);
+  const pageCount = Math.max(
+    1,
+    Math.ceil(first.pagination.total / DAILY_PAGE_SIZE),
+  );
+  const remaining = await Promise.all(
+    Array.from(
+      { length: pageCount - 1 },
+      (_, index) => fetchDailyPage(query, index + 2, signal),
+    ),
+  );
+  return mergeDailyUsagePages([first, ...remaining]);
 }

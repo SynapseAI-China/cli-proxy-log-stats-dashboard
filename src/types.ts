@@ -2,7 +2,6 @@ export interface DashboardQuery {
   from: string;
   to: string;
   search: string;
-  page: number;
 }
 
 export type UsagePrecision = "exact" | "batch_only";
@@ -28,13 +27,16 @@ export interface DailyUsageResponse {
   from: string;
   to: string;
   using_test_data: boolean;
+  names: string[];
+  days: string[];
+  cells: DailyUsageCell[];
+  latest_sync_at: string | null;
+}
+
+export interface DailyUsagePageResponse extends DailyUsageResponse {
   pagination: {
     page: number;
     page_size: number;
     total: number;
   };
-  names: string[];
-  days: string[];
-  cells: DailyUsageCell[];
-  latest_sync_at: string | null;
 }

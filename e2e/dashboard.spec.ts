@@ -37,8 +37,8 @@ function response(parameters: RpcParameters, overrides: Record<string, unknown> 
     from: parameters.p_from,
     to: parameters.p_to,
     using_test_data: false,
-    pagination: { page: parameters.p_page, page_size: 5, total: 6 },
-    names: ["运营一组", "运营二组", "研发", "客服", "市场"],
+    pagination: { page: parameters.p_page, page_size: 20, total: 6 },
+    names: ["运营一组", "运营二组", "研发", "客服", "市场", "财务"],
     days: dateRange(parameters.p_from, parameters.p_to),
     cells: [cell, {
       ...cell,
@@ -97,12 +97,12 @@ test("shows the initial seven-day semantic matrix with exact source bytes", asyn
   await expect(page.getByRole("heading", { name: "日志用量统计" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "每日原始日志字节" })).toBeVisible();
   await expect(page.getByRole("table", { name: "每日 API Key 原始日志字节矩阵" })).toBeVisible();
-  await expect(page.getByRole("button", { name: /运营一组.*7,007,199,254,740,993 B/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /运营一组.*6\.22 PiB/ })).toBeVisible();
   expect(requested).toBeDefined();
   expect(requestMethod).toBe("POST");
   expect(apiKey).toBeUndefined();
   expect(authorization).toBeUndefined();
-  expect(requested?.p_page_size).toBe(5);
+  expect(requested?.p_page_size).toBe(20);
   const from = Date.parse(`${requested?.p_from}T00:00:00Z`);
   const to = Date.parse(`${requested?.p_to}T00:00:00Z`);
   expect((to - from) / 86_400_000 + 1).toBe(7);
@@ -131,28 +131,33 @@ test("persists thirty-day and custom ranges in the URL", async ({ page }) => {
   await expect.poll(() => new URL(page.url()).searchParams.get("from")).toBe("2026-01-01");
 });
 
-test("persists search and moves through five-name pages", async ({ page }) => {
+test("persists search and renders every name from a legacy page URL without pagination", async ({ page }) => {
+  const names = Array.from({ length: 21 }, (_, index) => `人员 ${index + 1}`);
   await mockDaily(page, async (parameters, route) => {
-    const requestedPage = parameters.p_page;
     await fulfillRpc(route, response(parameters, {
-      pagination: { page: requestedPage, page_size: 5, total: 6 },
-      names: requestedPage === 2 ? ["财务"] : response(parameters).names,
+      pagination: { page: parameters.p_page, page_size: 20, total: names.length },
+      names: parameters.p_page === 1 ? names.slice(0, 20) : names.slice(20),
       cells: [],
     }));
   });
-  await page.goto("/");
+  await page.goto("/?page=2");
+
+  await expect(page.getByRole("columnheader", { name: "人员 1", exact: true })).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: "人员 21", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "上一页" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "下一页" })).toHaveCount(0);
+  expect(new URL(page.url()).searchParams.has("page")).toBe(false);
+
   await page.getByLabel("按名称搜索").fill("财务");
   await page.getByRole("button", { name: "搜索" }).click();
   expect(new URL(page.url()).searchParams.get("search")).toBe("财务");
-  await page.getByRole("button", { name: "下一页" }).click();
-  await expect(page.getByRole("columnheader", { name: "财务" })).toBeVisible();
-  expect(new URL(page.url()).searchParams.get("page")).toBe("2");
+  expect(new URL(page.url()).searchParams.has("page")).toBe(false);
 });
 
 test("opens exact provider details by click and keyboard and closes with Escape", async ({ page }) => {
   await mockDaily(page);
   await page.goto("/");
-  const usageCell = page.getByRole("button", { name: /运营一组.*7,007,199,254,740,993 B/ });
+  const usageCell = page.getByRole("button", { name: /运营一组.*6\.22 PiB/ });
   await usageCell.focus();
   await usageCell.press("Enter");
   const dialog = page.getByRole("dialog", { name: "日志明细" });
@@ -160,8 +165,9 @@ test("opens exact provider details by click and keyboard and closes with Escape"
   await expect(dialog).toContainText("运营一组");
   await expect(dialog).toContainText("原始日志总字节");
   await expect(dialog).toContainText("GPT");
-  await expect(dialog).toContainText("7,007,199,254,740,000 B");
+  await expect(dialog).toContainText("6.22 PiB");
   await expect(dialog).toContainText("归一化 JSONL 总字节");
+  await expect(dialog).toContainText("8.00 PiB");
   await expect(dialog).toContainText("批次数：2");
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
@@ -188,7 +194,7 @@ test("labels historical batch-only cells without inventing per-name JSONL", asyn
   });
   await page.goto("/");
 
-  await page.getByRole("button", { name: /运营一组.*7,007,199,254,740,993 B/ }).click();
+  await page.getByRole("button", { name: /运营一组.*6\.22 PiB/ }).click();
 
   const dialog = page.getByRole("dialog", { name: "日志明细" });
   await expect(dialog).toContainText("历史无逐人精确 JSONL");
@@ -197,7 +203,7 @@ test("labels historical batch-only cells without inventing per-name JSONL", asyn
 
 test("shows a prominent test-data notice and an empty state", async ({ page }) => {
   await mockDaily(page, async (parameters, route) => {
-    await fulfillRpc(route, response(parameters, { using_test_data: true, names: [], cells: [], pagination: { page: 1, page_size: 5, total: 0 } }));
+    await fulfillRpc(route, response(parameters, { using_test_data: true, names: [], cells: [], pagination: { page: 1, page_size: 20, total: 0 } }));
   });
   await page.goto("/");
   await expect(page.getByRole("status")).toContainText("测试数据");
@@ -228,7 +234,7 @@ test("supports mobile horizontal scrolling and keyboard cell activation", async 
   await page.goto("/");
   const region = page.getByTestId("matrix-scroll");
   await expect.poll(() => region.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true);
-  const usageCell = page.getByRole("button", { name: /运营一组.*7,007,199,254,740,993 B/ });
+  const usageCell = page.getByRole("button", { name: /运营一组.*6\.22 PiB/ });
   await usageCell.focus();
   await usageCell.press("Space");
   await expect(page.getByRole("dialog", { name: "日志明细" })).toBeVisible();
@@ -270,7 +276,7 @@ test("keeps an open cell dialog and focus while a refresh is loading", async ({ 
     await fulfillRpc(route, response(parameters));
   });
   await page.goto("/");
-  const cellButton = page.getByRole("button", { name: /运营一组.*7,007,199,254,740,993 B/ });
+  const cellButton = page.getByRole("button", { name: /运营一组.*6\.22 PiB/ });
   await cellButton.click();
   await expect(page.getByRole("dialog", { name: "日志明细" })).toBeVisible();
 
@@ -291,29 +297,22 @@ test("keeps an open cell dialog and focus while a refresh is loading", async ({ 
   await expect(page.getByRole("status")).toContainText("数据已更新");
   await expect(dialog).toBeVisible();
   await page.getByRole("button", { name: "关闭明细" }).click();
-  await expect(page.getByRole("button", { name: /运营一组.*7,007,199,254,740,993 B/ })).toBeFocused();
+  await expect(page.getByRole("button", { name: /运营一组.*6\.22 PiB/ })).toBeFocused();
 });
 
-test("replaces auto page correction so back can reach an earlier filter state", async ({ page }) => {
-  let requestCount = 0;
+test("keeps the last successful matrix visible when a refresh fails", async ({ page }) => {
+  let attempts = 0;
   await mockDaily(page, async (parameters, route) => {
-    requestCount += 1;
-    const isShrunkSecondPage = parameters.p_search === "财务" && parameters.p_page === 2;
-    await fulfillRpc(route, response(parameters, isShrunkSecondPage ? {
-      pagination: { page: 2, page_size: 5, total: 1 },
-      names: [],
-      cells: [],
-    } : {}));
+    attempts += 1;
+    if (attempts === 1) await fulfillRpc(route, response(parameters));
+    else await fulfillRpc(route, { error: "secret refresh detail" }, 502);
   });
   await page.goto("/");
+  await expect(page.getByRole("table", { name: "每日 API Key 原始日志字节矩阵" })).toBeVisible();
+
   await page.getByLabel("按名称搜索").fill("财务");
   await page.getByRole("button", { name: "搜索" }).click();
-  await page.getByRole("button", { name: "下一页" }).click();
-  await expect.poll(() => new URL(page.url()).searchParams.get("page")).toBe("1");
-
-  const beforeBack = requestCount;
-  await page.goBack();
-  await expect.poll(() => requestCount).toBeGreaterThan(beforeBack);
-  await page.goBack();
-  await expect.poll(() => new URL(page.url()).searchParams.get("search")).toBe("");
+  await expect(page.getByRole("status")).toContainText("刷新失败，正在显示上一次成功加载的数据。");
+  await expect(page.getByRole("table", { name: "每日 API Key 原始日志字节矩阵" })).toBeVisible();
+  await expect(page.getByText("secret refresh detail")).toHaveCount(0);
 });
