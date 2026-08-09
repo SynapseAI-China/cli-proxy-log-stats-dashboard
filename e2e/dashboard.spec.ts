@@ -20,6 +20,11 @@ function response(parameters: RpcParameters, overrides: Record<string, unknown> 
   const cell = {
     date: parameters.p_to,
     key_name: "运营一组",
+    source_bytes: "7007199254740993",
+    gpt_source_bytes: "7007199254740000",
+    claude_source_bytes: "993",
+    grok_source_bytes: "0",
+    usage_precision: "exact",
     jsonl_bytes: "9007199254740993",
     gpt_bytes: "9007199254740000",
     claude_bytes: "993",
@@ -27,6 +32,7 @@ function response(parameters: RpcParameters, overrides: Record<string, unknown> 
     batch_count: 2,
   };
   return {
+    metric_basis: "source_bytes",
     timezone: "Asia/Hong_Kong",
     from: parameters.p_from,
     to: parameters.p_to,
@@ -34,7 +40,17 @@ function response(parameters: RpcParameters, overrides: Record<string, unknown> 
     pagination: { page: parameters.p_page, page_size: 5, total: 6 },
     names: ["运营一组", "运营二组", "研发", "客服", "市场"],
     days: dateRange(parameters.p_from, parameters.p_to),
-    cells: [cell, { ...cell, key_name: "运营二组", jsonl_bytes: "0", gpt_bytes: "0", claude_bytes: "0" }],
+    cells: [cell, {
+      ...cell,
+      key_name: "运营二组",
+      source_bytes: "0",
+      gpt_source_bytes: "0",
+      claude_source_bytes: "0",
+      grok_source_bytes: "0",
+      jsonl_bytes: "0",
+      gpt_bytes: "0",
+      claude_bytes: "0",
+    }],
     latest_sync_at: "2026-08-08T03:00:00Z",
     ...overrides,
   };
@@ -64,24 +80,28 @@ async function mockDaily(
   });
 }
 
-test("shows the initial seven-day semantic matrix with exact bytes", async ({ page }) => {
+test("shows the initial seven-day semantic matrix with exact source bytes", async ({ page }) => {
   let requested: RpcParameters | undefined;
   let requestMethod: string | undefined;
   let apiKey: string | undefined;
+  let authorization: string | undefined;
   await mockDaily(page, async (parameters, route) => {
     requested = parameters;
     requestMethod = route.request().method();
     apiKey = route.request().headers().apikey;
+    authorization = route.request().headers().authorization;
     await fulfillRpc(route, response(parameters));
   });
   await page.goto("/");
 
   await expect(page.getByRole("heading", { name: "日志用量统计" })).toBeVisible();
-  await expect(page.getByRole("table", { name: "每日 API Key 日志字节矩阵" })).toBeVisible();
-  await expect(page.getByRole("button", { name: /运营一组.*9,007,199,254,740,993 B/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "每日原始日志字节" })).toBeVisible();
+  await expect(page.getByRole("table", { name: "每日 API Key 原始日志字节矩阵" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /运营一组.*7,007,199,254,740,993 B/ })).toBeVisible();
   expect(requested).toBeDefined();
   expect(requestMethod).toBe("POST");
   expect(apiKey).toBeUndefined();
+  expect(authorization).toBeUndefined();
   expect(requested?.p_page_size).toBe(5);
   const from = Date.parse(`${requested?.p_from}T00:00:00Z`);
   const to = Date.parse(`${requested?.p_to}T00:00:00Z`);
@@ -132,14 +152,16 @@ test("persists search and moves through five-name pages", async ({ page }) => {
 test("opens exact provider details by click and keyboard and closes with Escape", async ({ page }) => {
   await mockDaily(page);
   await page.goto("/");
-  const usageCell = page.getByRole("button", { name: /运营一组.*9,007,199,254,740,993 B/ });
+  const usageCell = page.getByRole("button", { name: /运营一组.*7,007,199,254,740,993 B/ });
   await usageCell.focus();
   await usageCell.press("Enter");
   const dialog = page.getByRole("dialog", { name: "日志明细" });
-  await expect(dialog).toContainText("2026-08-08");
+  await expect(dialog).toContainText(new URL(page.url()).searchParams.get("to")!);
   await expect(dialog).toContainText("运营一组");
+  await expect(dialog).toContainText("原始日志总字节");
   await expect(dialog).toContainText("GPT");
-  await expect(dialog).toContainText("9,007,199,254,740,000 B");
+  await expect(dialog).toContainText("7,007,199,254,740,000 B");
+  await expect(dialog).toContainText("归一化 JSONL 总字节");
   await expect(dialog).toContainText("批次数：2");
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
@@ -147,6 +169,30 @@ test("opens exact provider details by click and keyboard and closes with Escape"
   await usageCell.press("Enter");
   await page.getByRole("button", { name: "关闭明细" }).click();
   await expect(usageCell).toBeFocused();
+});
+
+test("labels historical batch-only cells without inventing per-name JSONL", async ({ page }) => {
+  await mockDaily(page, async (parameters, route) => {
+    const payload = response(parameters);
+    await fulfillRpc(route, {
+      ...payload,
+      cells: [{
+        ...payload.cells[0],
+        usage_precision: "batch_only",
+        jsonl_bytes: null,
+        gpt_bytes: null,
+        claude_bytes: null,
+        grok_bytes: null,
+      }],
+    });
+  });
+  await page.goto("/");
+
+  await page.getByRole("button", { name: /运营一组.*7,007,199,254,740,993 B/ }).click();
+
+  const dialog = page.getByRole("dialog", { name: "日志明细" });
+  await expect(dialog).toContainText("历史无逐人精确 JSONL");
+  await expect(dialog).not.toContainText("归一化 JSONL 总字节");
 });
 
 test("shows a prominent test-data notice and an empty state", async ({ page }) => {
@@ -172,7 +218,7 @@ test("hides backend details on RPC failure and retries", async ({ page }) => {
   await expect(page.getByRole("status")).toContainText("数据暂时无法加载，请稍后重试。");
   await expect(page.getByText("secret rpc stack")).toHaveCount(0);
   await page.getByRole("button", { name: "重试" }).click();
-  await expect(page.getByRole("table", { name: "每日 API Key 日志字节矩阵" })).toBeVisible();
+  await expect(page.getByRole("table", { name: "每日 API Key 原始日志字节矩阵" })).toBeVisible();
   expect(attempts).toBe(2);
 });
 
@@ -182,7 +228,7 @@ test("supports mobile horizontal scrolling and keyboard cell activation", async 
   await page.goto("/");
   const region = page.getByTestId("matrix-scroll");
   await expect.poll(() => region.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true);
-  const usageCell = page.getByRole("button", { name: /运营一组.*9,007,199,254,740,993 B/ });
+  const usageCell = page.getByRole("button", { name: /运营一组.*7,007,199,254,740,993 B/ });
   await usageCell.focus();
   await usageCell.press("Space");
   await expect(page.getByRole("dialog", { name: "日志明细" })).toBeVisible();
@@ -205,7 +251,7 @@ test("preserves an unsubmitted search draft, focus, and selection after a deferr
   });
 
   release();
-  await expect(page.getByRole("table", { name: "每日 API Key 日志字节矩阵" })).toBeVisible();
+  await expect(page.getByRole("table", { name: "每日 API Key 原始日志字节矩阵" })).toBeVisible();
   await expect(search).toHaveValue("财务");
   await expect(search).toBeFocused();
   expect(await search.evaluate((element) => {
@@ -224,7 +270,7 @@ test("keeps an open cell dialog and focus while a refresh is loading", async ({ 
     await fulfillRpc(route, response(parameters));
   });
   await page.goto("/");
-  const cellButton = page.getByRole("button", { name: /运营一组.*9,007,199,254,740,993 B/ });
+  const cellButton = page.getByRole("button", { name: /运营一组.*7,007,199,254,740,993 B/ });
   await cellButton.click();
   await expect(page.getByRole("dialog", { name: "日志明细" })).toBeVisible();
 
@@ -245,7 +291,7 @@ test("keeps an open cell dialog and focus while a refresh is loading", async ({ 
   await expect(page.getByRole("status")).toContainText("数据已更新");
   await expect(dialog).toBeVisible();
   await page.getByRole("button", { name: "关闭明细" }).click();
-  await expect(page.getByRole("button", { name: /运营一组.*9,007,199,254,740,993 B/ })).toBeFocused();
+  await expect(page.getByRole("button", { name: /运营一组.*7,007,199,254,740,993 B/ })).toBeFocused();
 });
 
 test("replaces auto page correction so back can reach an earlier filter state", async ({ page }) => {
