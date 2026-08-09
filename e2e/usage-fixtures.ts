@@ -21,6 +21,7 @@ export const FIXTURE_DATES = [
   "2026-08-08",
 ] as const;
 
+// At the 8.015 PiB rounding boundary: BigInt => 8.01 PiB, Number => 8.02 PiB.
 export const HUGE_SOURCE_BYTES = "9024087753343631";
 export const HUGE_NAME = "巨量归档 Key";
 export const SEARCH_NAME = "财务";

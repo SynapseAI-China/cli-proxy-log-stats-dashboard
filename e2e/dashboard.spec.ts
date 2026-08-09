@@ -61,13 +61,21 @@ function fixtureUrl(search = ""): string {
 }
 
 function assertPublicJsonPost(
+  page: Page,
   route: Route,
   expectedPath: string,
   expectedKeys: string[],
 ): Record<string, unknown> {
   const request = route.request();
   if (request.method() !== "POST") throw new Error("Expected a POST request");
-  if (new URL(request.url()).pathname !== expectedPath) {
+  const requestUrl = new URL(request.url());
+  if (requestUrl.origin !== new URL(page.url()).origin) {
+    throw new Error(`Unexpected request origin: ${request.url()}`);
+  }
+  if (requestUrl.search !== "") {
+    throw new Error(`Unexpected request query: ${request.url()}`);
+  }
+  if (requestUrl.pathname !== expectedPath) {
     throw new Error(`Unexpected request path: ${request.url()}`);
   }
   const headers = request.headers();
@@ -152,7 +160,7 @@ async function mockUsageApis(
   };
 
   await page.route("**/api/daily", async (route) => {
-    const body = assertPublicJsonPost(route, "/api/daily", [
+    const body = assertPublicJsonPost(page, route, "/api/daily", [
       "p_from",
       "p_page",
       "p_page_size",
@@ -173,7 +181,7 @@ async function mockUsageApis(
   });
 
   await page.route("**/api/hourly", async (route) => {
-    const body = assertPublicJsonPost(route, "/api/hourly", [
+    const body = assertPublicJsonPost(page, route, "/api/hourly", [
       "p_date",
       "p_key_name",
     ]);
@@ -239,10 +247,13 @@ async function expectVisibleControlsAtLeast44px(page: Page): Promise<void> {
       ) {
         return [];
       }
-      const height = node.getBoundingClientRect().height;
-      return height >= 43.5
+      const bounds = node.getBoundingClientRect();
+      return bounds.width >= 43.5 && bounds.height >= 43.5
         ? []
-        : [`${node.tagName.toLowerCase()} ${node.textContent?.trim() ?? ""}: ${height}`];
+        : [
+          `${node.tagName.toLowerCase()} ${node.textContent?.trim() ?? ""}: ` +
+          `${bounds.width} × ${bounds.height}`,
+        ];
     }),
   );
   expect(undersized).toEqual([]);
@@ -486,6 +497,10 @@ test("keeps an hourly failure local and retries with focus restored", async ({ p
   await hourlyError.getByRole("button", { name: "重试" }).click();
   await expect(page.locator("[data-hour]")).toHaveCount(24);
   expect(calls.hourly).toHaveLength(2);
+  expect(calls.hourly.map((call) => call.parameters)).toEqual([
+    { p_date: FIXTURE_DATES[2], p_key_name: SEARCH_NAME },
+    { p_date: FIXTURE_DATES[2], p_key_name: SEARCH_NAME },
+  ]);
   await expect(page.getByRole("tab", { name: "归档小时" })).toBeFocused();
 });
 
@@ -684,11 +699,17 @@ test("keeps the full drill-down usable at 390 by 844 without document overflow",
   await page.getByRole("tab", { name: "归档小时" }).click();
   await expect(page.locator("[data-hour]")).toHaveCount(24);
   await expect(page.getByLabel("归档日期")).toBeVisible();
+  expect(calls.hourly[0]?.parameters).toEqual({
+    p_date: FIXTURE_DATES[2],
+    p_key_name: "人员 44",
+  });
   await expectNoDocumentOverflow(page);
 
   await page.getByLabel("归档日期").selectOption(FIXTURE_DATES[0]);
-  await expect.poll(() => calls.hourly.at(-1)?.parameters.p_date)
-    .toBe(FIXTURE_DATES[0]);
+  await expect.poll(() => calls.hourly.at(-1)?.parameters).toEqual({
+    p_date: FIXTURE_DATES[0],
+    p_key_name: "人员 44",
+  });
   await expect(page.locator('[data-hour="23"]')).toBeVisible();
   await expectVisibleControlsAtLeast44px(page);
   await expectNoDocumentOverflow(page);
