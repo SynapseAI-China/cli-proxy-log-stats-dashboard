@@ -241,24 +241,3 @@ export function providerBreakdown(cell: ProviderUsage) {
     { label: "Grok", bytes: cell.grok_source_bytes },
   ];
 }
-
-export function buildMatrix(cells: DailyUsageCell[]) {
-  const values = new Map(
-    cells.map((cell) => [usageKey(cell.date, cell.key_name), cell]),
-  );
-  return {
-    get(date: string, name: string): DailyUsageCell | undefined {
-      return values.get(usageKey(date, name));
-    },
-  };
-}
-
-export function intensityLevel(value: string, maximum: bigint): number {
-  const bytes = BigInt(value);
-  if (bytes === 0n || maximum === 0n) return 0;
-  const scaled = bytes * 4n;
-  if (scaled <= maximum) return 1;
-  if (scaled <= maximum * 2n) return 2;
-  if (scaled <= maximum * 3n) return 3;
-  return 4;
-}

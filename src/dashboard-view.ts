@@ -52,7 +52,7 @@ function formatCount(value: number): string {
   return countFormatter.format(value);
 }
 
-function nameToken(value: string): string {
+export function personToken(value: string): string {
   let token = "";
   for (let index = 0; index < value.length; index += 1) {
     token += value.charCodeAt(index).toString(16).padStart(4, "0");
@@ -128,7 +128,7 @@ function renderPersonPanel(
   personIndex: number,
   state: DashboardInteractionState,
 ): string {
-  const token = nameToken(person.name);
+  const token = personToken(person.name);
   const dayTabId = `person-day-tab-${personIndex}`;
   const hourTabId = `person-hour-tab-${personIndex}`;
   const dayPanelId = `person-day-panel-${personIndex}`;
@@ -155,7 +155,7 @@ function renderPeopleSection(
 ): string {
   const rows = model.people.map((person, index) => {
     const expanded = state.expandedPerson === person.name;
-    const token = nameToken(person.name);
+    const token = personToken(person.name);
     const triggerId = `person-trigger-${index}`;
     const panelId = `person-panel-${index}`;
     const panel = `<div class="accordion-panel person-panel" id="${panelId}" role="region" aria-labelledby="${triggerId}"${expanded ? "" : " hidden"}>${expanded ? renderPersonPanel(data, person, index, state) : ""}</div>`;
