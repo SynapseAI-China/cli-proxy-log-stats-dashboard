@@ -13,48 +13,115 @@ function commandLines(block: string | undefined): string[] {
     .filter(Boolean);
 }
 
+function locationBlock(template: string, directive: string): string | undefined {
+  const escapedDirective = directive.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return template.match(
+    new RegExp(`^    location ${escapedDirective}\\s*\\{\\n([\\s\\S]*?)^    \\}`, "m"),
+  )?.[1];
+}
+
+const apiLocations = [
+  {
+    path: "/api/daily",
+    rpc: "get_public_daily_usage",
+  },
+  {
+    path: "/api/hourly",
+    rpc: "get_public_hourly_usage",
+  },
+] as const;
+
+const strippedHeaders = [
+  "Range",
+  "If-Range",
+  "If-Match",
+  "If-None-Match",
+  "If-Modified-Since",
+  "If-Unmodified-Since",
+  "Expect",
+  "Prefer",
+  "Content-Range",
+  "Accept-Profile",
+  "Content-Profile",
+] as const;
+
 describe("standalone Docker deployment", () => {
-  test("proxies only the daily RPC through the Nginx origin", async () => {
+  test("exposes only the two exact public usage RPC locations", async () => {
     await expect(
       access(resolve(process.cwd(), "deploy/default.conf.template")),
     ).resolves.toBeUndefined();
     await expect(access(resolve(process.cwd(), "deploy/nginx.conf"))).rejects.toThrow();
 
     const template = await text("deploy/default.conf.template");
-    const projectHost = "ldhknedocspavyunogwt.supabase.co";
-    const rpcTarget = `https://${projectHost}/rest/v1/rpc/get_public_daily_usage`;
-    const csp = template.match(/add_header Content-Security-Policy "([^"]+)"/)?.[1];
-    const apiErrorLocation = template.match(/location @api_error\s*\{([\s\S]*?)\}/)?.[1];
+    const locationHeaders = [
+      ...template.matchAll(/^\s*location\s+([^\r\n{]+?)\s*\{\s*$/gm),
+    ]
+      .map((match) => match[1].trim())
+      .filter((directive) => /\/api(?:\/|$)/.test(directive));
 
-    expect(template.match(/location = \/api\/daily\s*\{/g)).toHaveLength(1);
-    expect(template).toContain("limit_except POST");
-    expect(template).toContain("client_max_body_size 8k;");
-    expect(template.match(/\bproxy_pass\s+/g)).toHaveLength(1);
-    expect(template).toContain(`proxy_pass ${rpcTarget};`);
-    expect(template).toContain("proxy_ssl_server_name on;");
-    expect(template).toContain(`proxy_ssl_name ${projectHost};`);
-    expect(template).toContain("proxy_ssl_verify on;");
-    expect(template).toContain(
+    expect(locationHeaders).toEqual(["= /api/daily", "= /api/hourly"]);
+    expect(template.match(/\bproxy_pass\s+/g)).toHaveLength(2);
+  });
+
+  test.each(apiLocations)("hardens the exact $path proxy", async ({ path, rpc }) => {
+    const template = await text("deploy/default.conf.template");
+    const projectHost = "ldhknedocspavyunogwt.supabase.co";
+    const rpcTarget = `https://${projectHost}/rest/v1/rpc/${rpc}`;
+    const csp = template.match(/add_header Content-Security-Policy "([^"]+)"/)?.[1];
+    const apiLocation = locationBlock(template, `= ${path}`);
+    const apiErrorLocation = locationBlock(template, "@api_error");
+
+    expect(apiLocation).toBeDefined();
+    expect(apiLocation).toMatch(/limit_except POST\s*\{\s*deny all;\s*\}/);
+    expect(apiLocation).toContain("client_max_body_size 8k;");
+    expect(apiLocation?.match(/\bproxy_pass\s+/g)).toHaveLength(1);
+    expect(apiLocation).toContain(`proxy_pass ${rpcTarget};`);
+    expect(apiLocation).toContain("proxy_ssl_server_name on;");
+    expect(apiLocation).toContain(`proxy_ssl_name ${projectHost};`);
+    expect(apiLocation).toContain("proxy_ssl_verify on;");
+    expect(apiLocation).toContain(
       "proxy_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;",
     );
-    expect(template).toContain("proxy_ssl_verify_depth 3;");
-    expect(template).toContain(`proxy_set_header Host ${projectHost};`);
-    expect(template).toContain(
+    expect(apiLocation).toContain("proxy_ssl_verify_depth 3;");
+    expect(apiLocation).toContain(`proxy_set_header Host ${projectHost};`);
+    expect(apiLocation).toContain(
       "proxy_set_header apikey ${SUPABASE_PUBLISHABLE_KEY};",
     );
-    expect(template).toContain(
+    expect(apiLocation).toContain(
       'proxy_set_header Authorization "Bearer ${SUPABASE_PUBLISHABLE_KEY}";',
     );
-    expect(template).toContain('proxy_set_header Range "";');
-    expect(template).toContain('proxy_set_header If-Range "";');
-    expect(template).not.toMatch(/proxy_set_header\s+(?:apikey|Authorization)\s+\$http_/i);
-    expect(template).toContain("proxy_intercept_errors on;");
-    expect(template).toMatch(/error_page [^;]+ =502 @api_error;/);
+    expect(apiLocation).toContain("proxy_set_header Content-Type application/json;");
+    expect(apiLocation).toContain("proxy_set_header Accept application/json;");
+    for (const header of strippedHeaders) {
+      expect.soft(apiLocation).toContain(`proxy_set_header ${header} "";`);
+    }
+    expect(apiLocation).not.toMatch(
+      /proxy_set_header\s+(?:apikey|Authorization)\s+\$http_/i,
+    );
+    expect(apiLocation).toContain("proxy_intercept_errors on;");
+    expect(apiLocation).toMatch(/error_page [^;]+ =502 @api_error;/);
     expect(apiErrorLocation).toContain("internal;");
     expect(apiErrorLocation).toContain("default_type application/json;");
-    expect(template).toContain(`return 502 '{"error":"request failed"}';`);
+    expect(apiErrorLocation).toContain(`return 502 '{"error":"request failed"}';`);
     expect(csp).toContain("connect-src 'self';");
     expect(csp).not.toContain(projectHost);
+  });
+
+  test("keeps the hourly proxy identical to daily except for its RPC target", async () => {
+    const template = await text("deploy/default.conf.template");
+    const dailyLocation = locationBlock(template, "= /api/daily");
+    const hourlyLocation = locationBlock(template, "= /api/hourly");
+    const normalizeTarget = (block: string | undefined) =>
+      block?.replace(/proxy_pass\s+[^;]+;/, "proxy_pass <PUBLIC_USAGE_RPC>;").trim();
+
+    expect(dailyLocation).toBeDefined();
+    expect(hourlyLocation).toBeDefined();
+    expect(normalizeTarget(hourlyLocation)).toBe(normalizeTarget(dailyLocation));
+  });
+
+  test("keeps the static dashboard and response headers hardened", async () => {
+    const template = await text("deploy/default.conf.template");
+    const csp = template.match(/add_header Content-Security-Policy "([^"]+)"/)?.[1];
 
     expect(template).toMatch(/location = \/healthz/);
     expect(template).toContain('add_header Cache-Control "no-store" always;');
@@ -65,37 +132,23 @@ describe("standalone Docker deployment", () => {
     expect(template).toContain("try_files $uri $uri/ /index.html;");
   });
 
-  test("masks all upstream control headers and error statuses", async () => {
+  test.each(apiLocations)("masks every upstream error status for $path", async ({ path }) => {
     const template = await text("deploy/default.conf.template");
+    const apiLocation = locationBlock(template, `= ${path}`);
     // Nginx reserves 499 for a client-closed request, so no response body exists to mask.
     const expectedErrorCodes = Array.from({ length: 300 }, (_, index) => index + 300).filter(
       (status) => status !== 499,
     );
     const genericErrorCodes = [
-      ...template.matchAll(/error_page\s+([^;]+?)\s+=502\s+@api_error;/g),
+      ...(apiLocation ?? "").matchAll(/error_page\s+([^;]+?)\s+=502\s+@api_error;/g),
     ].flatMap((match) => match[1].trim().split(/\s+/).map(Number));
-    const strippedHeaders = [
-      "Range",
-      "If-Range",
-      "If-Match",
-      "If-None-Match",
-      "If-Modified-Since",
-      "If-Unmodified-Since",
-      "Expect",
-      "Prefer",
-      "Content-Range",
-      "Accept-Profile",
-      "Content-Profile",
-    ];
 
+    expect(apiLocation).toBeDefined();
     expect.soft(genericErrorCodes).toHaveLength(expectedErrorCodes.length);
     expect.soft([...genericErrorCodes].sort((left, right) => left - right)).toEqual(
       expectedErrorCodes,
     );
     expect.soft(genericErrorCodes).not.toContain(499);
-    for (const header of strippedHeaders) {
-      expect.soft(template).toContain(`proxy_set_header ${header} "";`);
-    }
   });
 
   test("builds static assets without Supabase build credentials", async () => {
@@ -169,10 +222,13 @@ describe("standalone Docker deployment", () => {
     const readme = await text("README.md");
     const prose = readme.replace(/\s+/g, " ");
 
-    expect(prose).toMatch(/browser calls the same-origin `\/api\/daily` endpoint/i);
+    expect(prose).toMatch(/browser first calls the same-origin `\/api\/daily` endpoint/i);
+    expect(prose).toMatch(
+      /browser calls `\/api\/hourly` only when .* opens an archived hour/i,
+    );
     expect(prose).toMatch(/browser receives no Supabase key/i);
     expect(prose).toMatch(
-      /Nginx calls only the fixed `get_public_daily_usage` public RPC/i,
+      /Nginx calls only the fixed `get_public_daily_usage` and `get_public_hourly_usage` public RPCs/i,
     );
     expect(prose).toMatch(/private tables remain protected by Row Level Security \(RLS\)/i);
     expect(prose).toMatch(/publishable key is runtime-only/i);
@@ -190,16 +246,23 @@ describe("standalone Docker deployment", () => {
     const quickStartCommands = dockerSection?.match(
       /Build, start, and check the container:\s*```bash\r?\n([\s\S]*?)```/,
     )?.[1];
-    const expectedBody = {
-      p_from: "2026-01-01",
-      p_to: "2026-01-31",
-      p_search: "",
-      p_page: 1,
-      p_page_size: 5,
-    };
-    const expectedURLs = [
-      "http://127.0.0.1/api/daily",
-      "http://3.108.152.203:80/api/daily",
+    const expectedRequests = [
+      {
+        url: "http://127.0.0.1/api/daily",
+        body: '{"p_from":"2026-01-01","p_to":"2026-01-31","p_search":"","p_page":1,"p_page_size":20}',
+      },
+      {
+        url: "http://3.108.152.203:80/api/daily",
+        body: '{"p_from":"2026-01-01","p_to":"2026-01-31","p_search":"","p_page":1,"p_page_size":20}',
+      },
+      {
+        url: "http://127.0.0.1/api/hourly",
+        body: '{"p_date":"2026-08-08","p_key_name":"运营一组"}',
+      },
+      {
+        url: "http://3.108.152.203:80/api/hourly",
+        body: '{"p_date":"2026-08-08","p_key_name":"运营一组"}',
+      },
     ];
 
     expect(dockerSection).toBeDefined();
@@ -224,20 +287,17 @@ describe("standalone Docker deployment", () => {
       ...(acceptanceSection ?? "").matchAll(/```bash\r?\n([\s\S]*?)```/g),
     ].map((match) => match[1]);
 
-    expect(curlBlocks).toHaveLength(expectedURLs.length);
+    expect(curlBlocks).toHaveLength(expectedRequests.length);
     curlBlocks.forEach((commands, index) => {
-      const requestBody = commands.match(/--data '([^'\r\n]+)'/)?.[1];
-      const headers = [
-        ...commands.matchAll(
-          /(?:^|\s)(?:-H\s*|--header(?:=|\s+))(?:"([^"]+)"|'([^']+)'|([^\s\\]+))/g,
-        ),
-      ].map((match) => match[1] ?? match[2] ?? match[3]);
+      const request = expectedRequests[index];
 
-      expect(commands).toContain("--request POST");
-      expect(commands).toContain(expectedURLs[index]);
-      expect(headers).toEqual(["Content-Type: application/json"]);
-      expect(requestBody).toBeDefined();
-      expect(JSON.parse(requestBody ?? "{}")).toEqual(expectedBody);
+      expect(commandLines(commands)).toEqual([
+        "curl --fail --silent --show-error \\",
+        "--request POST \\",
+        "--header 'Content-Type: application/json' \\",
+        `--data '${request.body}' \\`,
+        request.url,
+      ]);
       expect(commands).not.toMatch(/\b(?:apikey|authorization)\s*:/i);
       expect(commands).not.toMatch(/VITE_SUPABASE|SUPABASE_PUBLISHABLE_KEY/i);
       expect(commands).not.toMatch(/\$(?:\{[^}]+\}|[A-Za-z_][A-Za-z0-9_]*)/);

@@ -24,25 +24,37 @@ describe("quick ranges", () => {
 });
 
 describe("URL state codec", () => {
-  test("round-trips custom dates, search, and page for refresh/back state", () => {
+  test("round-trips custom dates and search for refresh/back state", () => {
     const query = {
       from: "2026-01-01",
       to: "2026-03-31",
       search: "运营 A",
-      page: 3,
     };
     const encoded = encodeDashboardQuery(query);
 
     expect(parseDashboardQuery(`?${encoded}`, TODAY)).toEqual(query);
   });
 
-  test("normalizes missing state to the seven-day first page", () => {
+  test("normalizes missing state to the seven-day range", () => {
     expect(parseDashboardQuery("", TODAY)).toEqual({
       from: "2026-08-02",
       to: "2026-08-08",
       search: "",
-      page: 1,
     });
+  });
+
+  test("ignores a legacy page parameter and omits it from the canonical URL", () => {
+    const parsed = parseDashboardQuery(
+      "?from=2026-08-02&to=2026-08-08&search=运营&page=9",
+      TODAY,
+    );
+
+    expect(parsed).toEqual({
+      from: "2026-08-02",
+      to: "2026-08-08",
+      search: "运营",
+    });
+    expect(new URLSearchParams(encodeDashboardQuery(parsed)).has("page")).toBe(false);
   });
 
   test("accepts an inclusive 366-day range", () => {
@@ -58,14 +70,11 @@ describe("URL state codec", () => {
     "?from=2026-02-30&to=2026-08-08&page=1",
     "?from=2026-08-09&to=2026-08-08&page=1",
     "?from=2025-08-07&to=2026-08-08&page=1",
-    "?from=2026-08-02&to=2026-08-08&page=0",
-    "?from=2026-08-02&to=2026-08-08&page=2147483648",
-  ])("normalizes invalid dates, ranges, and pages: %s", (search) => {
+  ])("normalizes invalid dates and ranges: %s", (search) => {
     expect(parseDashboardQuery(search, TODAY)).toEqual({
       from: "2026-08-02",
       to: "2026-08-08",
       search: "",
-      page: 1,
     });
   });
 });

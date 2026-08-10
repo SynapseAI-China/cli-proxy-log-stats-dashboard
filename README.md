@@ -5,14 +5,16 @@ Vite application behind Nginx.
 
 ## Architecture and data flow
 
-1. The browser calls the same-origin `/api/daily` endpoint after loading the
-   static dashboard.
-2. Nginx calls only the fixed `get_public_daily_usage` public RPC and adds the
-   configured Supabase publishable key to that upstream request.
-3. The RPC returns the public daily usage rows that the dashboard renders.
+1. The browser first calls the same-origin `/api/daily` endpoint after loading
+   the static dashboard.
+2. The browser calls `/api/hourly` only when a user opens an archived hour.
+3. Nginx calls only the fixed `get_public_daily_usage` and
+   `get_public_hourly_usage` public RPCs and adds the configured Supabase
+   publishable key to those upstream requests.
+4. The RPCs return the public usage rows that the dashboard renders.
 
 The browser receives no Supabase key. It knows only the dashboard origin and
-the `/api/daily` path.
+the `/api/daily` and `/api/hourly` paths.
 
 ## Security model
 
@@ -28,8 +30,9 @@ the `/api/daily` path.
 ## Local development and verification
 
 Use the mocked unit and end-to-end tests for UI work. A bare Vite development
-server does not provide the Nginx `/api/daily` proxy, so it cannot reach live
-RPC data. Use the Docker deployment below when live RPC data is required.
+server does not provide the Nginx `/api/daily` or `/api/hourly` proxies, so it
+cannot reach live RPC data. Use the Docker deployment below when live RPC data
+is required.
 
 ```bash
 npm ci
@@ -79,7 +82,7 @@ not include or print the runtime key. Check the local container with:
 curl --fail --silent --show-error \
   --request POST \
   --header 'Content-Type: application/json' \
-  --data '{"p_from":"2026-01-01","p_to":"2026-01-31","p_search":"","p_page":1,"p_page_size":5}' \
+  --data '{"p_from":"2026-01-01","p_to":"2026-01-31","p_search":"","p_page":1,"p_page_size":20}' \
   http://127.0.0.1/api/daily
 ```
 
@@ -89,8 +92,31 @@ Check the deployed server with the identical request body:
 curl --fail --silent --show-error \
   --request POST \
   --header 'Content-Type: application/json' \
-  --data '{"p_from":"2026-01-01","p_to":"2026-01-31","p_search":"","p_page":1,"p_page_size":5}' \
+  --data '{"p_from":"2026-01-01","p_to":"2026-01-31","p_search":"","p_page":1,"p_page_size":20}' \
   http://3.108.152.203:80/api/daily
+```
+
+The browser uses the RPC's maximum 20-name transport page and automatically loads additional pages before rendering one all-name matrix.
+
+The archive-hour acceptance body contains only the selected date and key name.
+Check the local container with:
+
+```bash
+curl --fail --silent --show-error \
+  --request POST \
+  --header 'Content-Type: application/json' \
+  --data '{"p_date":"2026-08-08","p_key_name":"运营一组"}' \
+  http://127.0.0.1/api/hourly
+```
+
+Check the deployed server with the identical archive-hour request body:
+
+```bash
+curl --fail --silent --show-error \
+  --request POST \
+  --header 'Content-Type: application/json' \
+  --data '{"p_date":"2026-08-08","p_key_name":"运营一组"}' \
+  http://3.108.152.203:80/api/hourly
 ```
 
 ## EC2 deployment

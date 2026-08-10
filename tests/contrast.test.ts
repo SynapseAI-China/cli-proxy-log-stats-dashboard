@@ -28,13 +28,31 @@ function contrast(left: string, right: string): number {
 test("focus ring has at least 3:1 contrast against adjacent dashboard backgrounds", () => {
   const focus = colorToken("focus-ring");
   expect(css).toMatch(/:focus-visible[^\{]*\{[^}]*var\(--focus-ring\)/s);
-  for (const background of ["surface", "page-background", "heat-4"]) {
+  for (const background of ["surface", "page-background", "accent-soft"]) {
     expect(contrast(focus, colorToken(background)), `${background} focus contrast`).toBeGreaterThanOrEqual(3);
   }
 });
 
-test("heat cell metadata has at least 4.5:1 contrast on the darkest heat background", () => {
-  expect(css).toMatch(/\.intensity-4\s*\{[^}]*var\(--heat-4\)/s);
-  expect(css).toMatch(/\.cell-button small\s*\{[^}]*var\(--heat-meta\)/s);
-  expect(contrast(colorToken("heat-meta"), colorToken("heat-4"))).toBeGreaterThanOrEqual(4.5);
+test("primary and secondary text meet WCAG contrast on dashboard surfaces", () => {
+  for (const foreground of ["text", "muted"]) {
+    expect(
+      contrast(colorToken(foreground), colorToken("surface")),
+      `${foreground} surface contrast`,
+    ).toBeGreaterThanOrEqual(4.5);
+  }
+});
+
+test("native control boundaries have at least 3:1 contrast on white", () => {
+  const border = colorToken("control-border");
+  expect(contrast(border, colorToken("surface"))).toBeGreaterThanOrEqual(3);
+  expect(css).toMatch(/border:\s*1px solid var\(--control-border\)/);
+});
+
+test("responsive styles keep native controls touchable without page overflow", () => {
+  expect(css).toMatch(/button\s*,\s*input\s*,\s*select\s*\{[^}]*font:\s*inherit/s);
+  expect(css).toMatch(/button[^}]*min-height:\s*44px/s);
+  expect(css).toMatch(/select:focus-visible/);
+  expect(css).toMatch(/@media\s*\(max-width:\s*760px\)/);
+  expect(css).toMatch(/\.summary-grid\s*\{[^}]*grid/s);
+  expect(css).not.toMatch(/\.dashboard-section\s*\{[^}]*overflow:\s*clip/s);
 });
