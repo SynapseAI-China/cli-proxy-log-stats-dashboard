@@ -13,6 +13,10 @@ Vite application behind Nginx.
    publishable key to those upstream requests.
 4. The RPCs return the public usage rows that the dashboard renders.
 
+The dashboard also provides a client-side model filter for GPT and Claude. It
+uses provider byte fields already present in the daily and hourly payloads, so
+changing this filter does not issue another API request.
+
 The browser receives no Supabase key. It knows only the dashboard origin and
 the `/api/daily` and `/api/hourly` paths.
 

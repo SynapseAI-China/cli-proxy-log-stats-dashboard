@@ -4,6 +4,7 @@ import type {
   DailyUsageTotal,
   HourlyUsageEntry,
   HourlyUsageResponse,
+  ProviderFilter,
 } from "./types";
 
 const DECIMAL = /^(?:0|[1-9]\d*)$/;
@@ -31,6 +32,9 @@ export interface PersonUsageRow {
 }
 
 export interface DashboardViewModel {
+  provider: ProviderFilter;
+  rangeSourceBytes: string;
+  activeNameCount: number;
   newestDate: string;
   newestDaySourceBytes: string;
   daily: Array<{ total: DailyUsageTotal; names: DailyNameRow[] }>;
@@ -111,8 +115,16 @@ function compareBigIntDescending(left: bigint, right: bigint): number {
   return 0;
 }
 
+function providerBytes(value: ProviderUsage, provider: ProviderFilter): bigint {
+  if (provider === "gpt") return BigInt(value.gpt_source_bytes);
+  if (provider === "claude") return BigInt(value.claude_source_bytes);
+  return BigInt(value.gpt_source_bytes) + BigInt(value.claude_source_bytes) +
+    BigInt(value.grok_source_bytes);
+}
+
 export function buildDashboardViewModel(
   data: DailyUsageResponse,
+  provider: ProviderFilter = "all",
 ): DashboardViewModel {
   const reversedDays = [...data.days].reverse();
   const nameOrder = new Map(data.names.map((name, index) => [name, index]));
@@ -130,14 +142,29 @@ export function buildDashboardViewModel(
     cellsByPosition.set(usageKey(cell.date, cell.key_name), cell);
   }
 
+  const rangeBytes = provider === "all"
+    ? BigInt(data.summary.source_bytes)
+    : data.cells.reduce(
+      (total, cell) => total + providerBytes(cell, provider),
+      0n,
+    );
+  const visibleNames = new Set(data.names.filter((name) => provider === "all" ||
+    (cellsByName.get(name) ?? []).some((cell) => providerBytes(cell, provider) > 0n)));
   const daily = [...data.daily_totals].reverse().map((total) => {
-    const totalBytes = BigInt(total.source_bytes);
-    const names = (cellsByDate.get(total.date) ?? []).map((cell) => {
-      const sourceBytes = BigInt(cell.source_bytes);
+    const dayCells = (cellsByDate.get(total.date) ?? [])
+      .filter((cell) => visibleNames.has(cell.key_name));
+    const totalBytes = provider === "all"
+      ? BigInt(total.source_bytes)
+      : dayCells.reduce(
+        (sum, cell) => sum + providerBytes(cell, provider),
+        0n,
+      );
+    const names = dayCells.map((cell) => {
+      const sourceBytes = providerBytes(cell, provider);
       return {
         name: cell.key_name,
-        sourceBytes: cell.source_bytes,
-        formattedSourceBytes: formatBytes(cell.source_bytes),
+        sourceBytes: sourceBytes.toString(),
+        formattedSourceBytes: formatBytes(sourceBytes.toString()),
         barBasisPoints: basisPoints(sourceBytes, totalBytes),
         sortBytes: sourceBytes,
       };
@@ -145,14 +172,22 @@ export function buildDashboardViewModel(
       compareBigIntDescending(left.sortBytes, right.sortBytes) ||
       (nameOrder.get(left.name) ?? 0) - (nameOrder.get(right.name) ?? 0))
       .map(({ sortBytes: _sortBytes, ...row }) => row);
-    return { total, names };
+    return {
+      total: {
+        ...total,
+        source_bytes: totalBytes.toString(),
+        active_key_count: provider === "all"
+          ? total.active_key_count
+          : dayCells.filter((cell) => providerBytes(cell, provider) > 0n).length,
+      },
+      names,
+    };
   });
 
-  const rangeBytes = BigInt(data.summary.source_bytes);
-  const people = data.names.map((name): SortablePersonUsageRow => {
+  const people = data.names.filter((name) => visibleNames.has(name)).map((name): SortablePersonUsageRow => {
     const cells = cellsByName.get(name) ?? [];
     const sourceBytes = cells.reduce(
-      (total, cell) => total + BigInt(cell.source_bytes),
+      (total, cell) => total + providerBytes(cell, provider),
       0n,
     );
     const personBasisPoints = basisPoints(sourceBytes, rangeBytes);
@@ -190,9 +225,11 @@ export function buildDashboardViewModel(
     .map(({ sortBytes: _sortBytes, ...person }) => person);
 
   const newestDate = data.days[data.days.length - 1];
-  const newestDaySourceBytes = data.daily_totals[data.daily_totals.length - 1]
-    .source_bytes;
+  const newestDaySourceBytes = daily[0]?.total.source_bytes ?? "0";
   return {
+    provider,
+    rangeSourceBytes: rangeBytes.toString(),
+    activeNameCount: people.length,
     newestDate,
     newestDaySourceBytes,
     daily,

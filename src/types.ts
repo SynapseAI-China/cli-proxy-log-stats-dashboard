@@ -2,7 +2,11 @@ export interface DashboardQuery {
   from: string;
   to: string;
   search: string;
+  /** Client-side usage provider filter. Omitted means all providers. */
+  provider?: ProviderFilter;
 }
+
+export type ProviderFilter = "all" | "gpt" | "claude";
 
 export type UsagePrecision = "exact" | "batch_only";
 

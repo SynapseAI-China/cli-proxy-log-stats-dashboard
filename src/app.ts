@@ -24,6 +24,7 @@ import type {
   DailyUsageResponse,
   DashboardQuery,
   HourlyUsageResponse,
+  ProviderFilter,
 } from "./types";
 import {
   encodeDashboardQuery,
@@ -112,6 +113,10 @@ export class DashboardApp {
   }
 
   private readonly handlePopState = (): void => {
+    const previousQuery = this.query;
+    const shouldReloadHourly = this.interaction.expandedPerson !== null &&
+      this.interaction.personTab === "hour";
+    this.cancelHourlyRequest(false);
     this.query = parseDashboardQuery(window.location.search, localToday());
     this.drafts = {
       from: this.query.from,
@@ -119,6 +124,19 @@ export class DashboardApp {
       search: this.query.search,
     };
     this.validationMessage = "";
+    if (this.data !== null &&
+      previousQuery.from === this.query.from &&
+      previousQuery.to === this.query.to &&
+      previousQuery.search === this.query.search) {
+      this.model = buildDashboardViewModel(
+        this.data,
+        this.query.provider ?? "all",
+      );
+      this.reconcileInteraction(this.model, true);
+      this.render();
+      if (shouldReloadHourly) void this.loadHourly();
+      return;
+    }
     void this.load();
   };
 
@@ -169,6 +187,26 @@ export class DashboardApp {
     this.validationMessage = "";
     this.writeUrl(historyMode);
     void this.load();
+  }
+
+  private updateProvider(provider: ProviderFilter): void {
+    if ((this.query.provider ?? "all") === provider) return;
+    const shouldReloadHourly = this.interaction.expandedPerson !== null &&
+      this.interaction.personTab === "hour";
+    this.cancelHourlyRequest(false);
+    if (provider === "all") {
+      const { provider: _previousProvider, ...withoutProvider } = this.query;
+      this.query = withoutProvider;
+    } else {
+      this.query = { ...this.query, provider };
+    }
+    this.validationMessage = "";
+    this.writeUrl("push");
+    if (this.data === null) return;
+    this.model = buildDashboardViewModel(this.data, provider);
+    this.reconcileInteraction(this.model, true);
+    this.render("filter-provider");
+    if (shouldReloadHourly) void this.loadHourly(false, "filter-provider");
   }
 
   private cancelHourlyRequest(resetPanel = true): void {
@@ -241,7 +279,10 @@ export class DashboardApp {
       ) {
         this.hourlyCache.clear();
       }
-      const model = buildDashboardViewModel(data);
+      const model = buildDashboardViewModel(
+        data,
+        this.query.provider ?? "all",
+      );
       this.data = data;
       this.model = model;
       this.reconcileInteraction(model, hadData);
@@ -495,6 +536,10 @@ export class DashboardApp {
             <label>按名称搜索<input name="search" type="search" maxlength="100" value="${escapeHtml(this.drafts.search)}" data-focus-key="filter-search" placeholder="API Key Name"></label>
             <button type="submit" data-focus-key="apply-search">搜索</button>
           </form>
+          <form id="provider-form" class="provider-form">
+            <label>按模型筛选<select name="provider" data-focus-key="filter-provider"><option value="all"${(this.query.provider ?? "all") === "all" ? " selected" : ""}>全部模型</option><option value="gpt"${this.query.provider === "gpt" ? " selected" : ""}>GPT</option><option value="claude"${this.query.provider === "claude" ? " selected" : ""}>Claude</option></select></label>
+            <button type="submit" data-focus-key="apply-provider">应用模型</button>
+          </form>
           ${this.validationMessage
             ? `<p class="validation" role="alert">${escapeHtml(this.validationMessage)}</p>`
             : ""}
@@ -567,6 +612,22 @@ export class DashboardApp {
           ...this.query,
           search: String(values.get("search") ?? "").trim(),
         });
+      });
+    this.root.querySelector<HTMLFormElement>("#provider-form")
+      ?.addEventListener("submit", (event) => {
+        event.preventDefault();
+        const value = String(new FormData(event.currentTarget as HTMLFormElement)
+          .get("provider") ?? "all");
+        if (value === "all" || value === "gpt" || value === "claude") {
+          this.updateProvider(value);
+        }
+      });
+    this.root.querySelector<HTMLSelectElement>('select[name="provider"]')
+      ?.addEventListener("change", (event) => {
+        const value = (event.currentTarget as HTMLSelectElement).value;
+        if (value === "all" || value === "gpt" || value === "claude") {
+          this.updateProvider(value);
+        }
       });
     this.root.querySelector<HTMLButtonElement>("[data-retry]")
       ?.addEventListener("click", () => void this.load());
